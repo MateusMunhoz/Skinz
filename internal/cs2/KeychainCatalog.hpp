@@ -1,0 +1,101 @@
+// Gerado por tools/gen_keychain_catalog.py a partir do jogo instalado. Nao edite a mao.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+namespace cs2 {
+struct KeychainKit { std::uint32_t id; const wchar_t* name; unsigned color; };
+// Ordenado por id (busca binaria).
+inline constexpr KeychainKit KeychainCatalog[] = {
+    {1, L"Lil' Ava", 0x4b69ff},
+    {2, L"That's Bananas", 0x8847ff},
+    {3, L"Lil' Whiskers", 0x8847ff},
+    {4, L"Lil' Sandy", 0x8847ff},
+    {5, L"Chicken Lil'", 0x8847ff},
+    {6, L"Lil' Crass", 0x4b69ff},
+    {7, L"Hot Howl", 0xeb4b4b},
+    {8, L"Big Kev", 0x4b69ff},
+    {9, L"Lil' Monster", 0xd32ce6},
+    {10, L"Hot Sauce", 0x4b69ff},
+    {11, L"Diamond Dog", 0xd32ce6},
+    {12, L"Pinch O' Salt", 0x4b69ff},
+    {13, L"Diner Dog", 0xd32ce6},
+    {14, L"Lil' Teacup", 0x8847ff},
+    {15, L"Lil' SAS", 0x4b69ff},
+    {16, L"Hot Wurst", 0xeb4b4b},
+    {17, L"Baby's AK", 0x4b69ff},
+    {18, L"Die-cast AK", 0x8847ff},
+    {19, L"Pocket AWP", 0x4b69ff},
+    {20, L"Titeenium AWP", 0xd32ce6},
+    {21, L"Baby Karat CT", 0xeb4b4b},
+    {22, L"Whittle Knife", 0x4b69ff},
+    {23, L"POP Art", 0x8847ff},
+    {24, L"Lil' Squirt", 0xd32ce6},
+    {25, L"Disco MAC", 0x8847ff},
+    {26, L"Backsplash", 0x4b69ff},
+    {27, L"Lil' Cap Gun", 0x4b69ff},
+    {28, L"Hot Hands", 0x8847ff},
+    {29, L"Semi-Precious", 0xd32ce6},
+    {30, L"Baby Karat T", 0xeb4b4b},
+    {31, L"Glamour Shot", 0x8847ff},
+    {32, L"Stitch-Loaded", 0x4b69ff},
+    {33, L"Lil' Squatch", 0x8847ff},
+    {36, L"Austin 2025 Highlight", 0x4b69ff},
+    {37, L"Sticker Slab", 0xb0c3d9},
+    {38, L"Lil' Curse", 0x4b69ff},
+    {39, L"Lil' Serpent", 0xeb4b4b},
+    {40, L"Lil' Baller", 0x4b69ff},
+    {41, L"Dead Weight", 0x4b69ff},
+    {42, L"Lil' Prick", 0xd32ce6},
+    {43, L"Lil' Buns", 0x8847ff},
+    {44, L"Lil' Smokey", 0x4b69ff},
+    {45, L"Lil' Eldritch", 0xeb4b4b},
+    {46, L"Lil' Happy", 0xd32ce6},
+    {47, L"Magmatude", 0x8847ff},
+    {48, L"Lil' Cackle", 0x4b69ff},
+    {49, L"Quick Silver", 0xeb4b4b},
+    {50, L"Lil' No. 2", 0x4b69ff},
+    {51, L"Pi\u00f1atita", 0xd32ce6},
+    {52, L"Pocket Pop", 0x8847ff},
+    {53, L"Lil' Hero", 0xd32ce6},
+    {54, L"Lil' Tusk", 0x4b69ff},
+    {55, L"Lil' Goop", 0x8847ff},
+    {56, L"Hang Loose", 0x8847ff},
+    {57, L"Lil' Vino", 0x4b69ff},
+    {58, L"Lil' Moments", 0x8847ff},
+    {59, L"Lil' Boo", 0xeb4b4b},
+    {60, L"Lil' Chirp", 0xd32ce6},
+    {61, L"Big Brain", 0x8847ff},
+    {62, L"Biomech", 0x4b69ff},
+    {63, L"Splatter Cat", 0x4b69ff},
+    {64, L"Gritty", 0x4b69ff},
+    {65, L"Fluffy", 0x4b69ff},
+    {66, L"Whittle Guy", 0x4b69ff},
+    {67, L"Lil' Zen", 0x4b69ff},
+    {68, L"Lil' Facelift", 0x8847ff},
+    {69, L"Lil' Chomper", 0x8847ff},
+    {70, L"Lil' Bloody", 0x8847ff},
+    {71, L"Lil' Dumplin'", 0x8847ff},
+    {72, L"Bomb Tag", 0x8847ff},
+    {73, L"Glitter Bomb", 0xeb4b4b},
+    {74, L"Lil' Eco", 0xd32ce6},
+    {75, L"Hungry Eyes", 0xd32ce6},
+    {76, L"Eye of Ball", 0xd32ce6},
+    {77, L"Lil' Yeti", 0xd32ce6},
+    {78, L"8 Ball IGL", 0xeb4b4b},
+    {79, L"Flash Bomb", 0xd32ce6},
+    {80, L"Lil' Ferno", 0xeb4b4b},
+    {81, L"Butane Buddy", 0xeb4b4b},
+    {82, L"Dr. Brian", 0x8847ff},
+    {83, L"Budapest 2025 Highlight", 0x4b69ff},
+    {84, L"Cologne 2026 Highlight", 0x4b69ff},
+};
+inline const KeychainKit* FindKeychain(std::uint32_t id) noexcept {
+    std::size_t low = 0, high = std::size(KeychainCatalog);
+    while (low < high) {
+        const auto middle = low + (high - low) / 2;
+        if (KeychainCatalog[middle].id < id) low = middle + 1; else high = middle;
+    }
+    return low < std::size(KeychainCatalog) && KeychainCatalog[low].id == id ? &KeychainCatalog[low] : nullptr;
+}
+} // namespace cs2

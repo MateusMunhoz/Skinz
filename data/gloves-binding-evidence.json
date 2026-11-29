@@ -1,0 +1,115 @@
+{
+  "source": "C:\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\bin\\win64\\client.dll",
+  "sha256": "39de4a6d1881ebf9726a43ffcb1e05ce12d007750053afc52eed5a97b7d21c7d",
+  "authority": "Local PE bytes/schema metadata and Capstone; not REA disassembly Evidence",
+  "fields": {
+    "m_EconGloves": [
+      {
+        "metadata_rva": "0x222d000",
+        "field_offset": "0x17a0"
+      }
+    ],
+    "m_bNeedToReApplyGloves": [
+      {
+        "metadata_rva": "0x222cfe0",
+        "field_offset": "0x179d"
+      }
+    ],
+    "m_flLastSpawnTimeIndex": [
+      {
+        "metadata_rva": "0x222bb80",
+        "field_offset": "0x14ec"
+      }
+    ],
+    "m_iHealth": [
+      {
+        "metadata_rva": "0x21e7770",
+        "field_offset": "0x34c"
+      }
+    ],
+    "m_iTeamNum": [
+      {
+        "metadata_rva": "0x21e7b90",
+        "field_offset": "0x3e7"
+      }
+    ],
+    "m_bInitialized": [
+      {
+        "metadata_rva": "0x2249850",
+        "field_offset": "0x1e8"
+      }
+    ],
+    "m_iEntityQuality": [
+      {
+        "metadata_rva": "0x2249770",
+        "field_offset": "0x1bc"
+      }
+    ]
+  },
+  "sites": {
+    "reapply_test": {
+      "rva": "0xc5bc87",
+      "bytes20": "41 38 9e 9d 17 00 00 75 15 49 8b cf e8 08 60 d6 ff 48 8b c8",
+      "instructions": [
+        "0xc5bc87: cmp byte ptr [r14 + 0x179d], bl",
+        "0xc5bc8e: jne 0x180c5bca5",
+        "0xc5bc90: mov rcx, r15",
+        "0xc5bc93: call 0x1809c1ca0",
+        "0xc5bc98: mov rcx, rax",
+        "0xc5bc9b: call 0x180a16bf0",
+        "0xc5bca0: jmp 0x180c5c8a8"
+      ]
+    },
+    "embedded_item": {
+      "rva": "0xc5bd5a",
+      "bytes20": "49 8d be a0 17 00 00 48 8b 08 49 89 8f a8 00 00 00 48 89 9d",
+      "instructions": [
+        "0xc5bd5a: lea rdi, [r14 + 0x17a0]",
+        "0xc5bd61: mov rcx, qword ptr [rax]",
+        "0xc5bd64: mov qword ptr [r15 + 0xa8], rcx",
+        "0xc5bd6b: mov qword ptr [rbp + 0x328], rbx",
+        "0xc5bd72: mov qword ptr [rbp + 0x330], rbx"
+      ]
+    },
+    "reapply_clear": {
+      "rva": "0xc5bd39",
+      "bytes20": "41 c6 86 9d 17 00 00 00 33 db 48 8d 95 20 03 00 00 48 89 bc",
+      "instructions": [
+        "0xc5bd39: mov byte ptr [r14 + 0x179d], 0",
+        "0xc5bd41: xor ebx, ebx",
+        "0xc5bd43: lea rdx, [rbp + 0x320]",
+        "0xc5bd4a: mov qword ptr [rsp + 0x3f0], rdi",
+        "0xc5bd52: mov rcx, r14"
+      ]
+    },
+    "native_inventory_copy": {
+      "rva": "0xe4c12c",
+      "bytes20": "48 8d 8b a0 17 00 00 e8 d8 54 33 00 c6 83 9d 17 00 00 01 45",
+      "instructions": [
+        "0xe4c12c: lea rcx, [rbx + 0x17a0]",
+        "0xe4c133: call 0x181181610",
+        "0xe4c138: mov byte ptr [rbx + 0x179d], 1",
+        "0xe4c13f: mov byte ptr [r14 + 0xac8], r12b",
+        "0xe4c146: add rdi, 4"
+      ]
+    },
+    "native_inventory_flag": {
+      "rva": "0xe4c138",
+      "bytes20": "c6 83 9d 17 00 00 01 45 88 a6 c8 0a 00 00 48 83 c7 04 49 3b",
+      "instructions": [
+        "0xe4c138: mov byte ptr [rbx + 0x179d], 1",
+        "0xe4c13f: mov byte ptr [r14 + 0xac8], r12b",
+        "0xe4c146: add rdi, 4",
+        "0xe4c14a: cmp rdi, r15",
+        "0xe4c14d: jne 0x180e4bfd0",
+        "0xe4c153: mov r12, qword ptr [rsp + 0x68]"
+      ]
+    }
+  },
+  "embedded_item_vtable": {
+    "rva": "0x1c83850",
+    "locator_rva": "0x1f16888",
+    "type_name": ".?AVNetworkVar_m_EconGloves@C_CSPlayerPawn@@"
+  },
+  "runtime_validation": "Not performed by this probe. Caller must hold the verified local update phase."
+}

@@ -1,0 +1,7 @@
+// Inter 4.1 (rsms/inter, SIL OFL 1.1; licenca em vendor/inter/LICENSE.txt).
+// Entra em todo binario que linka menu_ui; sem o recurso o menu cai nas fontes do sistema.
+#include "FontResources.h"
+IDR_FONT_INTER_REGULAR          RCDATA "../../vendor/inter/Inter-Regular.ttf"
+IDR_FONT_INTER_MEDIUM           RCDATA "../../vendor/inter/Inter-Medium.ttf"
+IDR_FONT_INTER_SEMIBOLD         RCDATA "../../vendor/inter/Inter-SemiBold.ttf"
+IDR_FONT_INTER_DISPLAY_SEMIBOLD RCDATA "../../vendor/inter/InterDisplay-SemiBold.ttf"

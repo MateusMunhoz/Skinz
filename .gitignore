@@ -1,0 +1,20 @@
+# Build outputs (one folder per variant: build-local, build-remote, build-wall, ...)
+build-*/
+# Packaged releases
+dist/
+# Previous version, third-party research clones (each has its own .git) and local tooling
+archive/
+research/
+.tools/
+logs/
+# Third-party repository, not used by the active build
+vendor/minhook/
+# Thumbnails are downloaded by tools/fetch_*_thumbs.py (about 300 MB); the app works without them
+data/thumbs/
+# Python / editor / local state
+__pycache__/
+*.pyc
+*.ini
+*.sqlite3
+.vs/
+.claude/
