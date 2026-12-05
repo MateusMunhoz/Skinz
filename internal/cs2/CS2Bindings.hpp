@@ -20,6 +20,15 @@ public:
 
     void AfterRenderStart(UpdateCallback callback, void* context) noexcept;
     bool TryBeginUpdate() noexcept override;
+    // Demo playback: cosmetics follow the demo player with this SteamID64 (0 = demo mode off).
+    void SetDemoSubject(std::uint64_t steamId) noexcept { demoSteamId_ = steamId; }
+    // [Demo] Knife=0 in the INI leaves the recorded knife untouched.
+    void SetDemoKnife(bool enabled) noexcept { demoKnife_ = enabled; }
+    // That player's pawn while the local controller is the demo's observer; 0 otherwise.
+    instrumentation::Address DemoPawn() const noexcept;
+    instrumentation::Address SubjectPawn() noexcept override { return DemoPawn(); }
+    // The pawn cosmetics belong to: the demo subject, else the local player pointer.
+    instrumentation::Address ActivePawn() const noexcept;
     std::uint64_t CurrentSchemaRevision() noexcept override;
     instrumentation::ResolvedWeapon ResolveWeapon(instrumentation::WeaponHandle handle) noexcept override;
     void EndUpdate() noexcept override;
@@ -69,6 +78,8 @@ private:
     instrumentation::IMemory& memory_;
     instrumentation::Address client_, engine_;
     const bool allowRemoteSessions_;
+    std::uint64_t demoSteamId_ = 0; // set once before the frame hook is installed
+    bool demoKnife_ = true;
     std::atomic<unsigned long> frameThread_{0};
     std::atomic<std::uint64_t> phaseCount_{0};
     AppearanceCallback appearanceCallback_ = nullptr;

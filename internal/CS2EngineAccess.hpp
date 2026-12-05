@@ -16,9 +16,9 @@ public:
         if (updating_ || !schemaRevision || !pawnSize_ || !engine_.TryBeginUpdate())
             return false;
 
-        instrumentation::Address pawn = 0;
+        instrumentation::Address pawn = engine_.SubjectPawn();
         if (engine_.CurrentSchemaRevision() != schemaRevision ||
-            !memory_.Read(pawnSlot_, &pawn, sizeof(pawn)) || !pawn ||
+            (!pawn && !memory_.Read(pawnSlot_, &pawn, sizeof(pawn))) || !pawn ||
             !memory_.Readable(pawn, pawnSize_)) {
             engine_.EndUpdate();
             return false;
@@ -49,6 +49,8 @@ public:
             return 0;
         return weapon.address;
     }
+
+    instrumentation::Address SubjectPawn() noexcept override { return updating_ ? engine_.SubjectPawn() : 0; }
 
 private:
     std::uint16_t ProfileKey(std::uint16_t definition) const noexcept override { return engine_.ProfileKey(definition); }

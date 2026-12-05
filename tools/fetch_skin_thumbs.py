@@ -30,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "data" / "skins.json"
 SNAPSHOT = ROOT / "research" / "skins-snapshot.json"
+SNAPSHOT_URL = "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/skins.json"
 ALLOWED_HOST = "https://community.akamai.steamstatic.com/"
 MAGIC = {b"\x89PNG": "png", b"\xff\xd8\xff": "jpg", b"RIFF": "webp"}
 
@@ -41,16 +42,30 @@ def retry_delay(attempt, status):
     status:  codigo HTTP (404, 429, 503, ...) ou None para erro de rede/timeout
     Retorna: segundos a esperar antes da proxima tentativa, ou None para desistir.
 
-    TODO(Mateus): escreva a politica de repeticao aqui (5 a 10 linhas).
-    Hoje ela desiste na primeira falha, entao o script funciona, mas qualquer
-    oscilacao de rede vira uma skin sem imagem ate voce rodar de novo.
+    Ate 3 tentativas, com espera crescente, so para falhas que costumam passar
+    (rede, timeout, 408, 429 e 5xx). 404 e afins desistem na hora.
     """
-    return None
+    transient = status is None or status in (408, 429, 500, 502, 503, 504)
+    if attempt >= 3 or not transient:
+        return None
+    return 1.5 * attempt
+
+
+def load_snapshot(timeout=60):
+    """Le o snapshot local; se nao existir, baixa o indice publico do CSGO-API e o guarda."""
+    if not SNAPSHOT.exists():
+        print(f"{SNAPSHOT.name} nao existe; baixando {SNAPSHOT_URL}", flush=True)
+        body, status = download(SNAPSHOT_URL, timeout)
+        if body is None:
+            sys.exit(f"Nao consegui baixar o indice de skins (HTTP {status}).")
+        SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
+        SNAPSHOT.write_bytes(body)
+    return json.loads(SNAPSHOT.read_text(encoding="utf-8"))
 
 
 def image_urls():
     """(arma, paint) -> URL, a partir do snapshot de pesquisa."""
-    data = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    data = load_snapshot()
     entries = data if isinstance(data, list) else data.get("skins", [])
     urls = {}
     for entry in entries:

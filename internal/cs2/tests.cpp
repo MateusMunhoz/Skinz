@@ -406,6 +406,35 @@ void TestRemoteSessionOptIn() {
     }
 }
 
+void TestDemoSubject() {
+    using namespace cs2::build14201;
+    constexpr std::uint64_t Me = 76561197960265729ull;
+    constexpr Address Observer = 0x400080000;
+    // 0 = demo of me, 1 = demo mode off, 2 = demo without me, 3 = live game (local controller has a SteamID)
+    for (unsigned scenario = 0; scenario < 4; ++scenario) {
+        Fixture f(true);
+        f.memory.Put(Fixture::Network + EngineLoopback, std::uint8_t{0});
+        f.memory.Add(Observer, 0x1000);
+        f.Identity(3, Observer, WeaponHandle{0x000A0003});
+        f.Rtti(0x1B000, ".?AVCCSPlayerController@@", Observer);
+        f.memory.Put(Observer + ControllerIsLocal, std::uint8_t{1});
+        f.memory.Put(Observer + ControllerSteamId, scenario == 3 ? Me + 7 : std::uint64_t{0});
+        f.memory.Put(Fixture::Controller + ControllerIsLocal, std::uint8_t{0});
+        f.memory.Put(Fixture::Controller + ControllerSteamId, Me);
+        f.memory.Put(f.layout.localPlayerPointerSlot, Address{0});
+        if (scenario != 1) f.binding.SetDemoSubject(scenario == 2 ? Me + 1 : Me);
+        f.memory.writes = 0;
+        f.Run();
+        Check(f.binding.ProfileKey(42) != 0, "Knife skipped although the demo knife is on");
+        f.binding.SetDemoKnife(false);
+        Check((f.binding.ProfileKey(42) == 0) == (scenario == 0), "Knife switch must act in demos only");
+        if (scenario == 0)
+            Check(f.report.updated == 1, "Demo subject did not receive the profile");
+        else
+            Check(f.report.updated == 0 && f.memory.writes == 0, "Demo mode applied outside its own demo player");
+    }
+}
+
 void TestAppearanceBudget() {
     cs2::AppearanceBudget budget;
     using Decision = cs2::AppearanceBudget::Decision;
@@ -744,6 +773,7 @@ int main() {
         TestAppearanceRetryAndItemRollback();
         TestLocalSessionGuard();
         TestRemoteSessionOptIn();
+        TestDemoSubject();
         TestAppearanceBudget();
         TestAppearanceBudgetRespawn();
         TestAppearanceNodes();

@@ -1,5 +1,4 @@
-# -Build escolhe qual compilacao carregar: build-remote (so o skin changer, CarregarMod.cmd) ou
-# build-wall (com glow, chams e ESP, wallCarregarMod.cmd).
+# -Build escolhe qual compilacao carregar (padrao: build-remote, CarregarMod.cmd).
 param([string]$CS2Path, [string]$Build = 'build-remote')
 $ErrorActionPreference = 'Stop'
 if ($Build -notmatch '^build-[A-Za-z0-9_-]+$') { throw "Nome de compilacao invalido: $Build" }

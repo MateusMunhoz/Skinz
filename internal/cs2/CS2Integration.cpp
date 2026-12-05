@@ -12,13 +12,6 @@
 #include "InstanceCallbackTable.hpp"
 #include "GloveChanger.hpp"
 #include "WearableSettings.hpp"
-#if CS2_WALLS
-#include "WallGlow.hpp"
-#include "Chams.hpp"
-#include "Visibility.hpp"
-#include "../overlay/EspData.hpp"
-#include "../overlay/EspOverlay.hpp"
-#endif
 #include <chrono>
 #include "../instrumentation/WindowsProcessMemory.hpp"
 #include <memory>
@@ -38,6 +31,10 @@ extern "C" void WINAPI CreditStatTrakKills(unsigned slot, int kills);
 namespace {
 using FrameFn = void (*)(void*, int);
 std::atomic<FrameFn> originalFrame{nullptr};
+bool demoAgent = true; // set once before the frame hook is installed
+// [Demo] KnifeAnims: 1 (default) writes the chosen knife's subclass so first person uses its
+// animation set; 0 keeps the recorded one; 2 also runs UpdateSubclass (not tested).
+int demoKnifeAnims = 1;
 std::atomic<cs2::CS2Bindings*> activeBinding{nullptr};
 std::atomic<void*> clientInstance{nullptr};
 std::atomic<DWORD> integrationState{0}, integrationError{0};
@@ -53,7 +50,7 @@ std::atomic<std::uint64_t> refreshAttempts{0}, refreshFailures{0}, scans{0}, las
 std::atomic<std::uint64_t> lastRefreshUs{0}, maxRefreshUs{0}, cachedScans{0};
 std::atomic<std::uint64_t> lastPageQueries{0};
 struct WarmModel { unsigned definition = 0; instrumentation::Address resource = 0; };
-std::array<WarmModel, 19> warmModels{};
+std::array<WarmModel, std::size(cs2::KnifeModels)> warmModels{}; // one slot per knife model
 std::array<WarmModel, 64> warmAgents{};
 std::unique_ptr<cs2::GloveChanger> gloveChanger;
 std::unique_ptr<cs2::AgentChanger> agentChanger;
@@ -180,10 +177,12 @@ void UpdateWearables(std::uint64_t now) noexcept {
     instrumentation::Address pawn = 0, identity = 0;
     std::uint32_t handle = 0;
     const auto client = reinterpret_cast<instrumentation::Address>(GetModuleHandleW(L"client.dll"));
-    if (!memory.Read(client + Offsets::Globals::client_dll::dwLocalPlayerPawn, &pawn, sizeof(pawn)) ||
-        !memory.Read(pawn + cs2::build14201::InstanceIdentity, &identity, sizeof(identity)) ||
+    pawn = current->ActivePawn();
+    if (!pawn || !memory.Read(pawn + cs2::build14201::InstanceIdentity, &identity, sizeof(identity)) ||
         !memory.Read(identity + cs2::build14201::IdentityHandle, &handle, sizeof(handle))) return;
-    const auto agent = agentChanger->Update(pawn, handle, settings->terrorists, settings->counterTerrorists, now);
+    // [Demo] Agent=0 leaves the recorded player model, in case the swap does not survive a demo.
+    const auto agent = !demoAgent && current->DemoPawn() ? cs2::AgentResult::Disabled
+        : agentChanger->Update(pawn, handle, settings->terrorists, settings->counterTerrorists, now);
     agentState.store(static_cast<DWORD>(agent));
     if (agent == cs2::AgentResult::Applied || agent == cs2::AgentResult::Restored) {
         agentUpdates.fetch_add(1);
@@ -388,204 +387,6 @@ void UpdateSky(std::uint64_t now) noexcept {
     skyState.store(state);
 }
 
-#if CS2_WALLS
-// Walls: the game's own outline glow (CGlowProperty on C_BaseModelEntity) switched on for player
-// pawns, dropped weapons and the planted bomb, which it draws through geometry. Runs under the
-// update guard, so only in a verified session of the allowed kind (loopback unless the remote
-// build was configured otherwise). Each entity's glow fields are saved before the first write and
-// written back when it stops qualifying or the option goes off. Fields are only written when they
-// differ. The same pass publishes the entity roster the ESP overlay thread reads (EspData.hpp).
-enum class WallKind : std::uint8_t { Player, Weapon, Bomb };
-struct WallSlot {
-    std::uint32_t handle = 0;
-    WallKind kind = WallKind::Player;
-    cs2::GlowTarget original{};
-    bool touched = false;
-};
-constexpr std::size_t WallSlotCapacity = cs2::EspRoster::MaxPawns + cs2::EspRoster::MaxItems + 4;
-std::array<WallSlot, WallSlotCapacity> wallSlots{};
-std::size_t wallSlotCount = 0;
-ULONGLONG nextWallScan = 0;
-// 0 = off, 1 = on but no entity qualifies yet, 2 = glowing at least one entity,
-// 3 = a field read or write failed on the last pass
-std::atomic<DWORD> wallState{0}, wallTargets{0}, wallRoster{0};
-std::atomic<std::uint64_t> wallWrites{0}, wallFailures{0};
-constexpr const char* PlayerPawnClass = ".?AVC_CSPlayerPawn@@";
-constexpr const char* WeaponBaseClass = ".?AVC_CSWeaponBase@@";
-constexpr const char* PlantedBombClass = ".?AVC_PlantedC4@@";
-
-bool ReadGlow(instrumentation::Address pawn, cs2::GlowTarget& glow) noexcept {
-    namespace S = Offsets::Schema::client_dll;
-    const auto base = pawn + S::C_BaseModelEntity::m_Glow;
-    std::uint8_t glowing = 0;
-    if (!memory.Read(base + S::CGlowProperty::m_glowColorOverride, &glow.color, sizeof(glow.color)) ||
-        !memory.Read(base + S::CGlowProperty::m_iGlowType, &glow.type, sizeof(glow.type)) ||
-        !memory.Read(base + S::CGlowProperty::m_nGlowRange, &glow.range, sizeof(glow.range)) ||
-        !memory.Read(base + S::CGlowProperty::m_bGlowing, &glowing, sizeof(glowing)) || glowing > 1) return false;
-    glow.glowing = glowing == 1;
-    return true;
-}
-// m_bGlowing goes last when switching on and first when switching off, so the renderer never
-// sees the flag with half-written parameters.
-bool WriteGlow(instrumentation::Address pawn, const cs2::GlowTarget& wanted, const cs2::GlowDelta& delta) noexcept {
-    namespace S = Offsets::Schema::client_dll;
-    const auto base = pawn + S::C_BaseModelEntity::m_Glow;
-    const std::uint8_t flag = wanted.glowing ? 1 : 0;
-    if (!wanted.glowing && delta.glowing && !memory.Write(base + S::CGlowProperty::m_bGlowing, &flag, sizeof(flag))) return false;
-    if (delta.color && !memory.Write(base + S::CGlowProperty::m_glowColorOverride, &wanted.color, sizeof(wanted.color))) return false;
-    if (delta.type && !memory.Write(base + S::CGlowProperty::m_iGlowType, &wanted.type, sizeof(wanted.type))) return false;
-    if (delta.range && !memory.Write(base + S::CGlowProperty::m_nGlowRange, &wanted.range, sizeof(wanted.range))) return false;
-    if (wanted.glowing && delta.glowing && !memory.Write(base + S::CGlowProperty::m_bGlowing, &flag, sizeof(flag))) return false;
-    return true;
-}
-bool ReadPawnState(instrumentation::Address pawn, instrumentation::Address localPawn, std::uint32_t localController,
-                   std::uint64_t now, cs2::PawnState& state) noexcept {
-    namespace S = Offsets::Schema::client_dll;
-    state.isLocal = pawn == localPawn;
-    if (!(memory.Read(pawn + S::C_BaseEntity::m_iTeamNum, &state.team, sizeof(state.team)) &&
-          memory.Read(pawn + S::C_BaseEntity::m_iHealth, &state.health, sizeof(state.health)) &&
-          memory.Read(pawn + S::C_BaseEntity::m_lifeState, &state.lifeState, sizeof(state.lifeState)))) return false;
-    // Visible to the local player: the pawn's spotted-by mask has the local player's slot bit set.
-    std::uint32_t mask[2]{};
-    const auto spotted = pawn + S::C_CSPlayerPawn::m_entitySpottedState + S::EntitySpottedState_t::m_bSpottedByMask;
-    const bool seenNow = memory.Read(spotted, mask, sizeof(mask)) && cs2::IsSpottedBy(mask[0], mask[1], localController);
-    state.visible = cs2::HoldVisible(pawn, seenNow, now);
-    return true;
-}
-// A weapon lying on the ground has no owner.
-bool IsDroppedWeapon(instrumentation::Address weapon) noexcept {
-    std::uint32_t owner = 0;
-    return memory.Read(weapon + cs2::build14201::OwnerHandle, &owner, sizeof(owner)) && owner == 0xFFFFFFFFu;
-}
-
-void UpdateWalls(std::uint64_t now) noexcept {
-    using instrumentation::Address;
-    // Walls (glow, chams, ESP) only ever run in a local loopback session, also in the build that allows
-    // remote cosmetics: outside one the settings read as all-off, which also puts everything back.
-    auto* current = activeBinding.load(std::memory_order_acquire);
-    const bool localSession = current && current->IsLocalSession();
-    cs2::ChamsSetAllowed(localSession);
-    static const auto offSettings = std::make_shared<const cs2::WallSettings>();
-    const auto settings = localSession ? cs2::GetWallSettings() : offSettings;
-    const bool glowPlayers = settings->glow != cs2::WallMode::Off;
-    const bool chamsOn = settings->chams != cs2::WallMode::Off;
-    const bool wantPlayers = glowPlayers || chamsOn || settings->esp != cs2::WallMode::Off;
-    const bool wantWeapons = settings->glowWeapons || settings->espWeapons;
-    const bool wantBomb = settings->glowBomb || settings->espBomb;
-    bool touched = false;
-    for (std::size_t i = 0; i < wallSlotCount; ++i) touched = touched || wallSlots[i].touched;
-    touched = touched || cs2::GetChamsStatus().hooked > 0; // wrapped updaters still to put back
-    if (!wantPlayers && !wantWeapons && !wantBomb && !touched) {
-        wallState.store(0); wallTargets.store(0);
-        if (wallRoster.exchange(0)) cs2::PublishEspRoster(cs2::EspRoster{});
-        return;
-    }
-    if (!current || !current->TryBeginUpdate()) return;
-    struct End { cs2::CS2Bindings* value; ~End() { value->EndUpdate(); } } end{current};
-    const auto client = reinterpret_cast<Address>(GetModuleHandleW(L"client.dll"));
-    Address localPawn = 0;
-    if (!client || !memory.Read(client + Offsets::Globals::client_dll::dwLocalPlayerPawn, &localPawn, sizeof(localPawn)) || !localPawn) return;
-    const auto localTeam = current->LocalTeam();
-    std::uint32_t localController = 0xFFFFFFFFu;
-    memory.Read(localPawn + cs2::build14201::PawnController, &localController, sizeof(localController));
-    const bool hookOn = chamsOn || glowPlayers; // the per-frame updater hook serves both
-    if (hookOn) cs2::ChamsPrepare(client);
-    // The handle lists are refreshed twice a second; every pass re-validates each handle below.
-    if (now >= nextWallScan) {
-        nextWallScan = now + 500;
-        std::array<WallSlot, WallSlotCapacity> next{};
-        std::size_t count = 0;
-        const auto adopt = [&](std::uint32_t handle, WallKind kind) {
-            if (count >= next.size()) return;
-            next[count] = {handle, kind, {}, false};
-            for (std::size_t j = 0; j < wallSlotCount; ++j)
-                if (wallSlots[j].handle == handle && wallSlots[j].kind == kind) { next[count] = wallSlots[j]; break; }
-            ++count;
-        };
-        std::array<Address, cs2::EspRoster::MaxPawns> pawns{};
-        std::array<std::uint32_t, cs2::EspRoster::MaxPawns> pawnHandles{};
-        if (wantPlayers) {
-            const auto found = current->FindEntities(PlayerPawnClass, pawns.data(), pawnHandles.data(), pawns.size());
-            for (std::size_t i = 0; i < found; ++i) adopt(pawnHandles[i], WallKind::Player);
-        }
-        std::array<Address, 256> weapons{};
-        std::array<std::uint32_t, 256> weaponHandles{};
-        if (wantWeapons) {
-            const auto found = current->FindEntities(WeaponBaseClass, weapons.data(), weaponHandles.data(), weapons.size());
-            std::size_t kept = 0;
-            for (std::size_t i = 0; i < found && kept < cs2::EspRoster::MaxItems - 4; ++i)
-                if (IsDroppedWeapon(weapons[i])) { adopt(weaponHandles[i], WallKind::Weapon); ++kept; }
-        }
-        if (wantBomb) {
-            std::array<Address, 4> bombs{};
-            std::array<std::uint32_t, 4> bombHandles{};
-            const auto found = current->FindEntities(PlantedBombClass, bombs.data(), bombHandles.data(), bombs.size());
-            for (std::size_t i = 0; i < found; ++i) adopt(bombHandles[i], WallKind::Bomb);
-        }
-        // An entity that vanished took its glow state with it; nothing to restore.
-        wallSlots = next;
-        wallSlotCount = count;
-    }
-    bool failed = false;
-    DWORD glowing = 0;
-    cs2::EspRoster roster;
-    roster.publishedAt = now;
-    for (std::size_t i = 0; i < wallSlotCount; ++i) {
-        auto& slot = wallSlots[i];
-        const char* cls = slot.kind == WallKind::Player ? PlayerPawnClass : slot.kind == WallKind::Weapon ? WeaponBaseClass : PlantedBombClass;
-        const auto entity = current->EntityOf(slot.handle, cls);
-        if (!entity) { slot.touched = false; continue; }
-        bool want = false;
-        cs2::GlowTarget wanted{};
-        if (slot.kind == WallKind::Player) {
-            if (roster.pawnCount < roster.pawns.size()) roster.pawns[roster.pawnCount++] = slot.handle;
-            if (hookOn) cs2::ChamsHookPawn(entity);
-            else if (cs2::GetChamsStatus().hooked > 0) cs2::ChamsRestorePawn(entity);
-            cs2::PawnState state;
-            if (!ReadPawnState(entity, localPawn, localController, now, state)) { failed = true; continue; }
-            want = glowPlayers && cs2::WantsPlayer(settings->glow, localTeam, state);
-            if (want) wanted = cs2::PlayerGlow(*settings, localTeam, state);
-        } else if (slot.kind == WallKind::Weapon) {
-            const bool dropped = IsDroppedWeapon(entity);
-            if (dropped && settings->espWeapons && roster.itemCount < roster.items.size()) roster.items[roster.itemCount++] = {slot.handle, false};
-            want = dropped && settings->glowWeapons;
-            if (want) wanted = cs2::ItemGlow(*settings, false);
-        } else {
-            if (settings->espBomb && roster.itemCount < roster.items.size()) roster.items[roster.itemCount++] = {slot.handle, true};
-            want = settings->glowBomb;
-            if (want) wanted = cs2::ItemGlow(*settings, true);
-        }
-        cs2::GlowTarget live{};
-        if (!ReadGlow(entity, live)) { failed = true; continue; }
-        if (want) {
-            if (!slot.touched) {
-                slot.original = live; slot.touched = true;
-                if (slot.kind == WallKind::Player) cs2::ChamsSetGlowReady(entity, true); // from now the frame hook may rewrite it
-            }
-            const auto delta = cs2::Difference(live, wanted);
-            if (delta.any()) {
-                if (!WriteGlow(entity, wanted, delta)) { failed = true; wallFailures.fetch_add(1); continue; }
-                wallWrites.fetch_add(1);
-            }
-            ++glowing;
-        } else if (slot.touched) {
-            if (slot.kind == WallKind::Player) cs2::ChamsSetGlowReady(entity, false);
-            const auto delta = cs2::Difference(live, slot.original);
-            if (delta.any()) {
-                if (!WriteGlow(entity, slot.original, delta)) { failed = true; wallFailures.fetch_add(1); continue; }
-                wallWrites.fetch_add(1);
-            }
-            slot.touched = false;
-        }
-    }
-    cs2::PublishEspRoster(roster);
-    wallRoster.store(1);
-    wallTargets.store(glowing);
-    wallState.store(failed ? 3 : (!glowPlayers && !settings->glowWeapons && !settings->glowBomb) ? 0 : glowing ? 2 : 1);
-}
-
-#endif // CS2_WALLS
-
 bool RequestModel(instrumentation::Address client, WarmModel& warm, const cs2::KnifeModel& model) noexcept {
     using instrumentation::Address;
     Address system = 0, vtable = 0, request = 0;
@@ -618,20 +419,25 @@ bool ApplyKnifeModel(instrumentation::Address client, instrumentation::Address w
     constexpr int quality = 3;
     const auto definition = static_cast<std::uint16_t>(model.definition);
     const auto item = weapon + 0x12E0;
+    // A demo's recorded animation data only decodes against the recorded knife model: swapping the world
+    // weapon's model crashes in ProcessPostNetworkingAnimationDecodes (seen on 14201, also with the
+    // recorded model kept loaded). In demos the world model stays and UpdateDemoKnifeModel swaps the
+    // first-person one; writing the subclass field alone did not crash.
+    const bool demo = binding && binding->DemoPawn() != 0;
     if (!memory.Write(item + 0x1BA, &definition, sizeof(definition)) ||
         !memory.Write(item + 0x1BC, &quality, sizeof(quality)) ||
-        !memory.Write(weapon + 0x380, &model.subclass, sizeof(model.subclass))) return false;
+        ((!demo || demoKnifeAnims >= 1) && !memory.Write(weapon + 0x380, &model.subclass, sizeof(model.subclass)))) return false;
     using SetModel = void (*)(void*, const char*);
     using Subclass = void (*)(void*);
     __try {
         const auto setModel = reinterpret_cast<SetModel>(client + cs2::build14201::SetModel);
-        setModel(reinterpret_cast<void*>(weapon), model.path);
+        if (!demo) setModel(reinterpret_cast<void*>(weapon), model.path);
         for (std::size_t i = 1; i < count; ++i) {
             Address owner = 0;
             if (!memory.Read(nodes[i] + 0x30, &owner, sizeof(owner))) return false;
             setModel(reinterpret_cast<void*>(owner), model.path);
         }
-        reinterpret_cast<Subclass>(client + cs2::build14201::UpdateSubclass)(reinterpret_cast<void*>(weapon));
+        if (!demo || demoKnifeAnims == 2) reinterpret_cast<Subclass>(client + cs2::build14201::UpdateSubclass)(reinterpret_cast<void*>(weapon));
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -1174,18 +980,57 @@ void TrackKills() noexcept {
     if (credit > 0 && key) { CreditStatTrakKills(key, credit); statTrakCredits.fetch_add(static_cast<std::uint64_t>(credit)); }
 }
 
+bool SetEntityModel(instrumentation::Address client, instrumentation::Address entity, const char* path) noexcept {
+    __try {
+        reinterpret_cast<void (*)(void*, const char*)>(client + cs2::build14201::SetModel)(reinterpret_cast<void*>(entity), path);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool ModelIs(instrumentation::Address entity, const char* path) noexcept {
+    instrumentation::Address node = 0, name = 0;
+    if (!memory.Read(entity + 0x330, &node, sizeof(node)) || !node ||
+        !memory.Read(node + 0x140 + 0xA8, &name, sizeof(name)) || !name) return false;
+    for (std::size_t i = 0; i < 192; ++i) {
+        char c = 0;
+        if (!memory.Read(name + i, &c, 1) || c != path[i]) return false;
+        if (!c) return true;
+    }
+    return false;
+}
+
+// In a demo the local pawn is the observer, so the knife's first-person model is not found through
+// its arms. Find the HUD weapon models directly and give the subject's knife its chosen look.
+void UpdateDemoKnifeModel(std::uint64_t now) noexcept {
+    using instrumentation::Address;
+    static std::uint64_t next = 0;
+    if (now < next) return;
+    next = now + 250;
+    auto* current = activeBinding.load(std::memory_order_acquire);
+    if (!current || !current->DemoPawn() || !current->TryBeginUpdate()) return;
+    struct End { cs2::CS2Bindings* value; ~End() { value->EndUpdate(); } } end{current};
+    const auto client = reinterpret_cast<Address>(GetModuleHandleW(L"client.dll"));
+    std::array<Address, 64> models{};
+    std::array<std::uint32_t, 64> handles{};
+    const auto found = current->FindEntities(".?AVC_CS2HudModelWeapon@@", models.data(), handles.data(), models.size());
+    for (std::size_t i = 0; i < found; ++i) {
+        std::uint32_t owner = 0;
+        Address weapon = 0;
+        std::uint16_t definition = 0;
+        if (!memory.Read(models[i] + cs2::build14201::OwnerHandle, &owner, sizeof(owner)) ||
+            current->WeaponOwnership(owner, weapon) != 1 ||
+            !memory.Read(weapon + 0x12E0 + 0x1BA, &definition, sizeof(definition))) continue;
+        const auto* knife = cs2::FindKnife(definition);
+        if (!knife || ModelIs(models[i], knife->path) || !KnifeModelReady(client, definition)) continue;
+        SetEntityModel(client, models[i], knife->path);
+    }
+}
+
 void UpdateProperties(void*) noexcept {
     // At most ten scans per second, including unavailable player/menu states.
     static ULONGLONG nextScan = 0;
     const auto now = GetTickCount64();
     if (GetInternalMenuState() == 2) return;
-    // Glow, chams roster and the ESP roster run on every network update. The game rewrites the glow
-    // fields each update, so a 10 Hz writer lost the race most of the time and the outline flashed.
-#if CS2_WALLS
-    instrumentation::WindowsProcessMemory::BeginScan();
-    UpdateWalls(now);
-    instrumentation::WindowsProcessMemory::EndScan();
-#endif
     if (now < nextScan) return;
     nextScan = now + 100;
     const auto begin = std::chrono::steady_clock::now();
@@ -1195,6 +1040,7 @@ void UpdateProperties(void*) noexcept {
     UpdateWearables(now);
     UpdateSky(now);
     TrackKills();
+    UpdateDemoKnifeModel(now);
     ReleaseLostWeapons();
     lastPageQueries.store(instrumentation::WindowsProcessMemory::PageQueries());
     instrumentation::WindowsProcessMemory::EndScan();
@@ -1248,6 +1094,24 @@ DWORD StartIntegration() {
     if (!candidate->ValidateImages()) return ERROR_REVISION_MISMATCH;
     if (candidate->ObservedBuild() != cs2::build14201::Revision) return ERROR_NOT_READY;
     candidate->SetAppearanceCallback(ApplyAppearance, client);
+    // Demo playback dresses your own recorded player: SteamID64 of the account signed in to Steam.
+    DWORD account = 0, accountBytes = sizeof(account);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam\\ActiveProcess", L"ActiveUser",
+                     RRF_RT_REG_DWORD, nullptr, &account, &accountBytes) == ERROR_SUCCESS && account)
+        candidate->SetDemoSubject(0x0110000100000000ull + account);
+    // Demo switches, read once from OfflineSkins.ini beside the DLL (default: everything on).
+    HMODULE self = nullptr;
+    wchar_t ini[32768]{};
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&StartIntegration), &self) &&
+        GetModuleFileNameW(self, ini, 32768)) {
+        if (auto* slash = wcsrchr(ini, L'\\')) {
+            wcscpy_s(slash + 1, static_cast<std::size_t>(32768 - (slash + 1 - ini)), L"OfflineSkins.ini");
+            candidate->SetDemoKnife(GetPrivateProfileIntW(L"Demo", L"Knife", 1, ini) != 0);
+            demoAgent = GetPrivateProfileIntW(L"Demo", L"Agent", 1, ini) != 0;
+            demoKnifeAnims = static_cast<int>(GetPrivateProfileIntW(L"Demo", L"KnifeAnims", 1, ini));
+        }
+    }
 
     using Factory = void* (*)(const char*, int*);
     auto factory = reinterpret_cast<Factory>(GetProcAddress(client, "CreateInterface"));
@@ -1368,13 +1232,5 @@ extern "C" __declspec(dllexport) BOOL WINAPI GetCS2IntegrationStatus(CS2Integrat
     status->keychainCreated = keychainCreated.load(); status->keychainOnNodes = keychainOnNodes.load();
     status->keychainCopies = keychainCopies.load(); status->keychainHudResets = keychainHudResets.load();
     status->skyState = skyState.load(); status->skyEntities = skyEntities.load(); status->skyUpdates = skyUpdates.load();
-#if CS2_WALLS
-    status->wallState = wallState.load(); status->wallTargets = wallTargets.load();
-    status->wallWrites = wallWrites.load(); status->wallFailures = wallFailures.load();
-    { const auto chams = cs2::GetChamsStatus(); status->chamsState = chams.prepared; status->chamsHooked = chams.hooked;
-      status->chamsApplied = chams.applied; status->chamsFaults = chams.faults; status->chamsGlowWrites = chams.glowWrites; }
-    { const auto esp = cs2::GetEspOverlayStatus(); status->espState = esp.state; status->espPlayers = esp.players;
-      status->espFrames = esp.frames; status->espLastFrameUs = esp.lastFrameUs; }
-#endif
     return TRUE;
 }

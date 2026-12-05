@@ -124,6 +124,8 @@ public:
     // C_EconEntity/arma e propriedade pelo pawn. Retornar zero se invalido.
     // Mascarar somente o indice pode resolver uma entidade reciclada.
     virtual Address ResolveOwnedWeapon(WeaponHandle handle, Address pawn) noexcept = 0;
+    // Pawn a cosmeticos quando nao e o do ponteiro de jogador local (demo); 0 = usar o ponteiro.
+    virtual Address SubjectPawn() noexcept { return 0; }
     virtual bool AcceptsProfile(std::uint16_t, const ItemProfile&) const noexcept { return true; }
     virtual std::uint16_t ProfileKey(std::uint16_t definition) const noexcept { return definition; }
     // Called under the same engine guard after verified writes (or for retry).

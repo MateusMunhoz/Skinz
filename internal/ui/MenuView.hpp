@@ -7,7 +7,6 @@
 #include <memory>
 #include <string>
 #include "MenuModel.hpp"
-#include "../cs2/WallOptions.hpp"
 
 namespace ui {
 
@@ -33,7 +32,7 @@ public:
     static constexpr int Width = 1200, Height = 696; // tamanho logico (96 DPI)
 
     // thumbnails: pasta com <arma>_<paint>.png; vazia = sem imagens.
-    MenuView(MenuModel& model, std::wstring thumbnails, bool standalone = false);
+    MenuView(MenuModel& model, std::wstring thumbnails);
     ~MenuView();
     MenuView(const MenuView&) = delete;
     MenuView& operator=(const MenuView&) = delete;
@@ -51,11 +50,6 @@ public:
 
     // Botao "Ceu": id atual (SkyCatalog, 0 = original do mapa) e escolha de um novo.
     void SetSkyHandlers(std::function<std::uint16_t()> get, std::function<void(std::uint16_t)> set);
-    // Botao "Walls": abre o painel de glow e ESP. `get` devolve as opcoes atuais; `step` avanca
-    // uma opcao ao proximo valor (aplica e salva na hora).
-    void SetWallHandlers(std::function<cs2::WallSettings()> get, std::function<void(cs2::WallOpt)> step);
-    // Offline visual QA; renders the same code path without opening a game window.
-    bool SavePreview(const std::wstring& path);
     void SetStatus(HWND window, const std::wstring& status);
 
     // Procura <dir>/thumbs ou <dir>/data/thumbs subindo a partir de `start`.

@@ -1,4 +1,4 @@
-# Build outputs (one folder per variant: build-local, build-remote, build-wall, ...)
+# Build outputs (one folder per variant: build-local, build-remote, ...)
 build-*/
 # Packaged releases
 dist/

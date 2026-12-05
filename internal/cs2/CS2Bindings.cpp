@@ -47,6 +47,8 @@ bool CS2Bindings::AcceptsProfile(std::uint16_t definition, const ItemProfile& pr
 }
 // Preset por equipe: CT usa a definicao (faca = 42); T soma TeamKeyT.
 std::uint16_t CS2Bindings::ProfileKey(std::uint16_t definition) const noexcept {
+    // Key 0 has no profile, so a knife switched off for demos is simply skipped.
+    if (!demoKnife_ && IsKnife(definition) && DemoPawn()) return 0;
     const std::uint16_t base = IsKnife(definition) ? 42 : definition;
     return LocalTeam() == 2 && base < build14201::TeamKeyT ? static_cast<std::uint16_t>(base | build14201::TeamKeyT) : base;
 }
@@ -188,10 +190,55 @@ bool CS2Bindings::IsSessionAllowed() const noexcept {
 bool CS2Bindings::TryBeginUpdate() noexcept {
     if (phaseBinding != this || guardHeld || ObservedBuild() != build14201::Revision || !IsSessionAllowed()) return false;
     Address pawn = 0;
-    if (!Read(client_, Offsets::Globals::client_dll::dwLocalPlayerPawn, pawn) ||
-        !IsA(pawn, ".?AVC_CSPlayerPawn@@") || !IsOwnPawn(pawn)) return false;
+    const bool own = Read(client_, Offsets::Globals::client_dll::dwLocalPlayerPawn, pawn) &&
+        IsA(pawn, ".?AVC_CSPlayerPawn@@") && IsOwnPawn(pawn);
+    if (!own && !DemoPawn()) return false;
     guardHeld = true;
     return true;
+}
+
+// A demo (or GOTV) is recognised by its observer: the local controller has no SteamID. In normal play the
+// local controller carries your own SteamID, so this returns 0, also while you are dead and spectating.
+Address CS2Bindings::DemoPawn() const noexcept {
+    if (!demoSteamId_) return 0;
+    bool observer = false;
+    Address subject = 0;
+    std::uint32_t subjectHandle = 0;
+    Address system = 0, chunk = 0;
+    if (!Read(client_, Offsets::Globals::client_dll::dwEntityList, system) || !system ||
+        !Read(system, build14201::IdentityChunks, chunk) || !chunk) return 0;
+    // Player controllers live in entity indices 1..64.
+    for (std::uint32_t index = 1; index <= 64; ++index) {
+        const auto identity = chunk + index * build14201::IdentityStride;
+        std::uint32_t handle = 0;
+        Entity controller;
+        if (!Read(identity, build14201::IdentityHandle, handle) || (handle & 0x7FFFu) != index ||
+            !Resolve(handle, controller) || !IsA(controller.address, ".?AVCCSPlayerController@@")) continue;
+        std::uint8_t local = 0;
+        std::uint64_t steamId = 0;
+        if (!Read(controller.address, build14201::ControllerIsLocal, local) ||
+            !Read(controller.address, build14201::ControllerSteamId, steamId)) continue;
+        if (local == 1) {
+            if (steamId) return 0; // your own controller: not a demo
+            observer = true;
+        } else if (steamId == demoSteamId_) {
+            subject = controller.address;
+            subjectHandle = handle;
+        }
+    }
+    if (!observer || !subject) return 0;
+    std::uint32_t pawnHandle = 0, backHandle = 0;
+    Entity pawn;
+    if (!Read(subject, build14201::ControllerPlayerPawn, pawnHandle) || !Resolve(pawnHandle, pawn) ||
+        !IsA(pawn.address, ".?AVC_CSPlayerPawn@@") ||
+        !Read(pawn.address, build14201::PawnController, backHandle) || backHandle != subjectHandle) return 0;
+    return pawn.address;
+}
+
+Address CS2Bindings::ActivePawn() const noexcept {
+    if (const auto demo = DemoPawn()) return demo;
+    Address pawn = 0;
+    return Read(client_, Offsets::Globals::client_dll::dwLocalPlayerPawn, pawn) ? pawn : 0;
 }
 
 int CS2Bindings::WeaponOwnership(WeaponHandle handle, Address& weapon) const noexcept {
@@ -203,20 +250,23 @@ int CS2Bindings::WeaponOwnership(WeaponHandle handle, Address& weapon) const noe
     Address pawn = 0;
     if (!Resolve(handle, entity) || !IsA(entity.address, ".?AVC_CSWeaponBase@@")) return 0;
     weapon = entity.address;
+    if (const auto demo = DemoPawn())
+        return Read(entity.address, build14201::OwnerHandle, ownerHandle) && Resolve(ownerHandle, owner) &&
+            owner.address == demo ? 1 : 2;
     return Read(entity.address, build14201::OwnerHandle, ownerHandle) && Resolve(ownerHandle, owner) &&
         Read(client_, Offsets::Globals::client_dll::dwLocalPlayerPawn, pawn) && owner.address == pawn &&
         IsOwnPawn(pawn) ? 1 : 2;
 }
 
 std::uint8_t CS2Bindings::LocalTeam() const noexcept {
-    Address pawn = 0;
+    const Address pawn = ActivePawn();
     std::uint8_t team = 0;
-    return Read(client_, Offsets::Globals::client_dll::dwLocalPlayerPawn, pawn) && pawn &&
+    return pawn &&
         Read(pawn, build14201::PawnTeam, team) && (team == 2 || team == 3) ? team : 0;
 }
 
 bool CS2Bindings::KillCounters(std::int32_t& matchKills, std::int32_t& roundKills, std::uint16_t& activeKey) const noexcept {
-    if (phaseBinding != this || !guardHeld) return false;
+    if (phaseBinding != this || !guardHeld || DemoPawn()) return false; // replayed kills never count
     Address pawn = 0, services = 0, tracking = 0, weaponServices = 0;
     WeaponHandle controllerHandle = 0, activeHandle = 0;
     Entity controller;
@@ -292,11 +342,10 @@ ResolvedWeapon CS2Bindings::ResolveWeapon(WeaponHandle handle) noexcept {
     if (phaseBinding != this || !guardHeld) return {};
     Entity weapon, owner;
     WeaponHandle ownerHandle = 0;
-    Address localPawn = 0;
-    if (!Resolve(handle, weapon) || !IsA(weapon.address, ".?AVC_CSWeaponBase@@") ||
+    const Address subject = ActivePawn();
+    if (!subject || !Resolve(handle, weapon) || !IsA(weapon.address, ".?AVC_CSWeaponBase@@") ||
         !Read(weapon.address, build14201::OwnerHandle, ownerHandle) || !Resolve(ownerHandle, owner) ||
-        !Read(client_, Offsets::Globals::client_dll::dwLocalPlayerPawn, localPawn) ||
-        owner.address != localPawn || !IsA(owner.address, ".?AVC_CSPlayerPawn@@")) return {};
+        owner.address != subject || !IsA(owner.address, ".?AVC_CSPlayerPawn@@")) return {};
     return {weapon.address, handle, owner.address, true};
 }
 

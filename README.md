@@ -100,22 +100,15 @@ sign-on completo, validação de objetos, fase de atualização e limites de cus
 Não garante compatibilidade com servidores oficiais ou VAC e não contorna
 bloqueios de carregamento do jogo. A opção CMake é OFF na compilação padrão.
 
-### Duas compilações: só skin changer e com walls
+### Compilação
 
-`CarregarMod.cmd` carrega `build-remote`, que contém **somente o skin changer** (`CS2_WALLS=OFF`: o código de
-glow, chams e ESP nem é compilado na DLL). `wallCarregarMod.cmd` carrega `build-wall`, a mesma DLL com as
-walls (`CS2_WALLS=ON`), e abre o painel **Walls** no menu. Os dois usam o mesmo script
-(`IniciarRemoto.ps1 -Build <pasta>`) e o mesmo INI por pasta. As walls só funcionam em sessão local
-(loopback), mesmo na compilação remota; fora dela ficam desligadas e tudo é devolvido ao estado original.
+`CarregarMod.cmd` carrega `build-remote` (`IniciarRemoto.ps1 -Build <pasta>`). O projeto é só o skin
+changer: skins, luvas, agentes, adesivos, chaveiros, StatTrak, faca e céu.
 
 ```powershell
-cmake -S . -B build-remote -A x64 -DCS2_ALLOW_REMOTE_COSMETICS=ON -DCS2_WALLS=OFF
-cmake -S . -B build-wall -A x64 -DCS2_ALLOW_REMOTE_COSMETICS=ON -DCS2_WALLS=ON
+cmake -S . -B build-remote -A x64 -DCS2_ALLOW_REMOTE_COSMETICS=ON
 cmake --build build-remote --config Release -- /m:1 /nr:false
-cmake --build build-wall --config Release -- /m:1 /nr:false
 ```
-
-`build-local` (`IniciarOffline.ps1`, mapa local) é compilada com `-DCS2_WALLS=ON`.
 
 O carregador verifica a identidade PE, nove fingerprints e a tabela da interface
 nos arquivos do jogo antes de carregar a DLL. Os scripts tambem fazem essa
@@ -144,8 +137,7 @@ anterior; o bootstrap, ciclo de vida e interface foram refeitos. M9 Gamma Dopple
 570 e Fade 38 foram verificadas visualmente no mapa local após a correção de
 materiais em 2026-11-15. A medição de FPS/GPU continua pendente.
 
-Veja [pesquisa do Osiris](docs/OSIRIS.md), [validação](docs/VALIDACAO.md) e
-[atribuições](THIRD_PARTY_NOTICES.md).
+Veja as [atribuições](THIRD_PARTY_NOTICES.md).
 
 O seletor de skins utiliza um catálogo local em data/skins.json. IDs incompatíveis
 são recusados pelo binding antes de qualquer escrita, inclusive em perfis INI antigos.
@@ -229,14 +221,17 @@ e trata mouse/teclado, e `NativeMenu.cpp` publica na sessao e salva o INI.
   `[T_Weapon<id>]` (na primeira vez, o T comeca igual ao CT). Agentes ficam na propria equipe.
 - Armas que saem da sua mao (largadas, ao morrer, pegas por outro jogador) voltam ao
   visual padrao; `--status` mostra `weaponsRestored`.
+- Em demo (observador sem SteamID), os presets vao para o jogador da demo com o SteamID da conta
+  logada na Steam; abates da demo nao contam no StatTrak. Em demo a faca
+  escolhida aparece em primeira pessoa, com a subclasse dela (`KnifeAnims=1`); em terceira pessoa fica
+  a faca gravada, porque trocar o modelo no mundo derruba o jogo. Se o jogo cair numa demo,
+  `[Demo]` no INI com `Knife=0` ou `Agent=0` desliga cada um (vale ao abrir o jogo). Requer a compilacao com
+  `CS2_ALLOW_REMOTE_COSMETICS=ON` (a demo nao e sessao loopback).
 - So o seu proprio jogador recebe as skins: quando voce morre e a camera segue outro
   jogador, o controlador confirma que o pawn nao e seu e nada e aplicado nele.
 - As miniaturas vem de `data/thumbs/<arma>_<paint>.png`. Gere-as uma vez com
   `python tools/fetch_skin_thumbs.py`; sem elas os cartoes mostram "sem imagem".
   A DLL procura `thumbs/` ou `data/thumbs/` subindo a partir da propria pasta.
-- `build-local/bin/Release/ui_preview.exe` abre a mesma janela sem o jogo (perfis so
-  em memoria), util para mexer no visual. Ex.: `ui_preview.exe --team T --weapon 7 --enable --skin 180`;
-  `--bench` mede a pintura e grava `ui_bench.txt`.
 - `internal/ui/SkinRarity.hpp` e gerado por `python tools/gen_skin_rarity.py`.
 - Depois de uma atualizacao do jogo, `python tools/gen_skin_catalog.py` acrescenta ao
   catalogo os pares arma/acabamento novos do `pak01_dir.vpk` instalado (nome, desgaste

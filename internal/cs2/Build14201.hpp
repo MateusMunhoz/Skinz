@@ -53,6 +53,9 @@ inline constexpr std::uint32_t OwnerHandle = 0x520;
 // Offsets read from the schema metadata in the installed client.dll.
 inline constexpr std::uint32_t PawnController = 0x14BC;            // C_BasePlayerPawn::m_hController
 inline constexpr std::uint32_t ControllerIsLocal = 0x790;          // CBasePlayerController::m_bIsLocalPlayerController
+// Class-relative; read from the schema field table of the live 14201 client.dll on 2026-12-02
+// (entry RVA 0x221EBE0, type uint64) and checked against a demo's player controller.
+inline constexpr std::uint32_t ControllerSteamId = 0x788;          // CBasePlayerController::m_steamID
 inline constexpr std::uint32_t ControllerPlayerPawn = 0x92C;       // CCSPlayerController::m_hPlayerPawn
 // Kill counting for StatTrak (schema metadata of the installed client.dll):
 // CCSPlayerController::m_pActionTrackingServices -> m_matchStats (CSMatchStats_t,
@@ -288,32 +291,4 @@ inline constexpr std::array<unsigned char, 20> AttributePrologue{
 inline constexpr std::array<unsigned char, 20> RegeneratePrologue{
     0x48,0x83,0xEC,0x78,0xE8,0x97,0xD9,0xCA,0x00,0x48,
     0x85,0xC0,0x0F,0x84,0x3A,0x01,0x00,0x00,0x48,0x8B};
-// ---- Chams: the pawn's scene object updater and the scene object attributes it fills --------------
-// Found with the Osiris Windows patterns (research/Osiris/Source/MemoryPatterns), each matching exactly
-// once in 1.42.0.1 client.dll / scenesystem.dll, then checked in the live process on 2026-11-28:
-// pawn + 0x1E20 points at a {parameter = pawn, function} record whose function is client + 0xC99960,
-// the pawn's own per-frame scene object update (it also writes the spawn-invulnerability attributes
-// when the game's immunity cvar gate allows, which is why writing m_bGunGameImmunity alone does
-// nothing). Chams swap that record's function pointer for one that calls the original, then writes
-// the same two attributes ("SpawnInvulnerability" and "InvulnerabilityColor") with our values.
-// Only a data pointer in the game's per-entity record is changed; no code is patched.
-inline constexpr std::uint32_t PawnSceneUpdater = 0xC99960;
-inline constexpr std::array<unsigned char, 20> PawnSceneUpdaterPrologue{
-    0x48,0x8B,0xC4,0x55,0x41,0x57,0x48,0x8D,0xA8,0xE8,
-    0xFD,0xFF,0xFF,0x48,0x81,0xEC,0x08,0x03,0x00,0x00};
-// void(float** attributes, uint32 nameHash, const float value[4]): the attribute store the updater uses.
-inline constexpr std::uint32_t SetSceneObjectAttributeFloat4 = 0x16A960;
-inline constexpr std::array<unsigned char, 20> SetSceneAttributePrologue{
-    0x48,0x89,0x6C,0x24,0x10,0x48,0x89,0x74,0x24,0x18,
-    0x57,0x48,0x83,0xEC,0x20,0x66,0x0F,0x6E,0xCA,0x49};
-inline constexpr std::uint32_t PawnUpdaterRecord = 0x1E20;      // pawn field: pointer to the record
-inline constexpr std::uint32_t UpdaterRecordParameter = 0x0, UpdaterRecordFunction = 0x8, UpdaterRecordSceneObject = 0x20;
-inline constexpr std::uint32_t PawnRenderComponent = 0x338;     // pawn field: pointer
-inline constexpr std::uint32_t RenderUpdaterCount = 0x38;       // CUtlVector<record*>: int size, then pointer to the array at +0x40
-inline constexpr std::uint32_t RenderUpdaterArray = 0x40;
-inline constexpr std::uint32_t SceneObjectRenderFlags = 0x80;   // uint64
-inline constexpr std::uint32_t SceneObjectAttributes = 0xA8;    // pointer; the store takes this pointer
-inline constexpr std::uint64_t SceneFlagViewmodel = 1ull << 8, SceneFlagFirstPersonCulled = 1ull << 50;
-inline constexpr std::uint32_t HashSpawnInvulnerability = 0x244EC9B0;  // murmur2 "SpawnInvulnerability", as the updater passes it
-inline constexpr std::uint32_t HashInvulnerabilityColor = 0xB2CAF4DF;  // murmur2 "InvulnerabilityColor"
 } // namespace cs2::build14201

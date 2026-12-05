@@ -84,19 +84,6 @@ struct CS2IntegrationStatus {
     // C_EnvSky entities found in the map, material writes done.
     std::uint32_t skyState = 0, skyEntities = 0;
     std::uint64_t skyUpdates = 0;
-    // Walls (outline glow on player pawns): state (0 off, 1 on but no pawn qualifies, 2 glowing,
-    // 3 a field read or write failed), pawns glowing now, field writes done, failed writes.
-    std::uint32_t wallState = 0, wallTargets = 0;
-    std::uint64_t wallWrites = 0, wallFailures = 0;
-    // ESP overlay: state (0 not running, 1 hidden, 2 drawing, 3 failed), players drawn last frame,
-    // frames drawn and the last frame time in microseconds.
-    std::uint32_t espState = 0, espPlayers = 0;
-    // Chams: 0 not set up, 1 hook point verified, 2 this build is not supported; pawns wrapped now,
-    // frames the effect was applied and structured-exception faults while applying.
-    std::uint32_t chamsState = 0, chamsHooked = 0;
-    std::uint64_t chamsApplied = 0, chamsFaults = 0, chamsGlowWrites = 0; // glow rewrites done by the frame hook
-    std::uint64_t espFrames = 0, espLastFrameUs = 0;
-
 };
 // In cs2.exe only: verifies the supported build, configures bindings, finds the
 // game window and installs an instance-owned frame callback. Cosmetic writes require

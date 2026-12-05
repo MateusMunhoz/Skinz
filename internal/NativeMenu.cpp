@@ -5,12 +5,6 @@
 #include "cs2/CS2Input.hpp"
 #include "cs2/WearableSettings.hpp"
 #include "cs2/SkyCatalog.hpp"
-#if CS2_WALLS
-#include "cs2/WallGlow.hpp"
-#include "cs2/WallOptions.hpp"
-#include "overlay/EspOverlay.hpp"
-#include "cs2/Chams.hpp"
-#endif
 #include "cs2/GloveChanger.hpp"
 #include <atomic>
 #include <array>
@@ -107,10 +101,6 @@ cs2::GloveProfile GloveOf(const instrumentation::ProfileTable& table) {
 }
 // Ceu escolhido (SkyCatalog id, 0 = original do mapa), secao [Sky] Id= do INI.
 std::uint16_t skyId = 0;
-// Walls (glow e ESP): uma chave do INI por opcao em [Walls] (WallOptions.hpp); publicado em WallGlow.hpp.
-#if CS2_WALLS
-cs2::WallSettings wallState;
-#endif
 cs2::WearableSettings Wearables(const instrumentation::ProfileTable& ct, const instrumentation::ProfileTable& t) {
     cs2::WearableSettings settings;
     settings.sky = skyId;
@@ -164,18 +154,6 @@ void LoadProfiles() {
     iniPath = ModuleDirectory() + L"OfflineSkins.ini";
     const auto sky = GetPrivateProfileIntW(L"Sky", L"Id", 0, iniPath.c_str());
     skyId = cs2::FindSky(sky) ? static_cast<std::uint16_t>(sky) : 0;
-#if CS2_WALLS
-    {
-        const cs2::WallSettings defaults;
-        wallState = defaults;
-        for (int i = 0; i < cs2::WallOptCount; ++i) {
-            const auto option = static_cast<cs2::WallOpt>(i);
-            const auto fallback = cs2::GetOption(defaults, option);
-            wallState = cs2::SetOption(wallState, option, GetPrivateProfileIntW(L"Walls", cs2::Info(option).key, fallback, iniPath.c_str()));
-        }
-        cs2::PublishWallSettings(wallState);
-    }
-#endif
     for (const auto& equipment : ui::EquipmentList) {
         const auto definition = equipment.definition;
         LoadProfile(SectionFor(definition, ui::Team::CT), definition, profiles[static_cast<std::uint16_t>(definition)]);
@@ -311,9 +289,6 @@ void ApplyKillCredit(unsigned key, int kills) {
     }
 }
 void ReleaseMenu() {
-#if CS2_WALLS
-    cs2::StopEspOverlay();
-#endif
     cs2::ReleaseInputCapture();
     StopCS2Callbacks();
     menuHandle.store(nullptr);
@@ -408,14 +383,6 @@ DWORD CreateNativeMenu() try {
         });
 
     }
-#if CS2_WALLS
-    context->menu.SetWallHandlers([] { return wallState; }, [](cs2::WallOpt option) {
-        wallState = cs2::StepOption(wallState, option);
-        WritePrivateProfileStringW(L"Walls", cs2::Info(option).key, std::to_wstring(cs2::GetOption(wallState, option)).c_str(), iniPath.c_str());
-        cs2::PublishWallSettings(wallState);
-    });
-    cs2::StartEspOverlay(gameWindow); // ignora falha: o ESP so fica indisponivel (estado no --status)
-#endif
     if (!SetTimer(panel, 1, 50, nullptr)) { const auto error = GetLastError(); DestroyWindow(panel); return error; }
     menuHandle.store(panel);
     SetLastError(ERROR_SUCCESS);
@@ -473,10 +440,6 @@ extern "C" __declspec(dllexport) DWORD WINAPI StartInternalMenu(HWND game) {
 }
 extern "C" __declspec(dllexport) void WINAPI StopInternalSkinChanger() {
     stopped.store(true);
-#if CS2_WALLS
-    cs2::StopEspOverlay();
-    cs2::ChamsRestoreAll();
-#endif
     StopCS2Callbacks();
     cs2::ReleaseInputCapture();
 }

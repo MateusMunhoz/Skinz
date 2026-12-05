@@ -197,8 +197,8 @@ ScanReport ItemPropertyManager::Update() {
         Address field = 0;
         return Add(base, offset, field) && ReadValue(field, value);
     };
-    Address pawn = 0;
-    if (!ReadValue(layout_.localPlayerPointerSlot, pawn)) {
+    Address pawn = entities_.SubjectPawn();
+    if (!pawn && !ReadValue(layout_.localPlayerPointerSlot, pawn)) {
         report.status = ScanStatus::InvalidMemory;
         return report;
     }

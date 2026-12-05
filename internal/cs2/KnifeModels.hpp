@@ -22,6 +22,7 @@ inline constexpr KnifeModel KnifeModels[] = {
     {522, 2595277776u, L"Stiletto Knife", "weapons/models/knife/knife_stiletto/weapon_knife_stiletto.vmdl"},
     {523, 4029975521u, L"Talon Knife", "weapons/models/knife/knife_talon/weapon_knife_talon.vmdl"},
     {525, 365028728u, L"Skeleton Knife", "weapons/models/knife/knife_skeleton/weapon_knife_skeleton.vmdl"},
+    {526, 3845286452u, L"Kukri Knife", "weapons/models/knife/knife_kukri/weapon_knife_kukri.vmdl"},
 };
 inline const KnifeModel* FindKnife(unsigned definition) noexcept {
     for (const auto& model : KnifeModels) if (model.definition == definition) return &model;

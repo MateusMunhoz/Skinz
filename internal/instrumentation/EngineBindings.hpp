@@ -25,6 +25,8 @@ public:
     virtual std::uint64_t CurrentSchemaRevision() noexcept = 0;
     // Resolve the full handle, returning its current serial, owner and class.
     virtual ResolvedWeapon ResolveWeapon(WeaponHandle handle) noexcept = 0;
+    // Non-zero only when the cosmetics subject is not the local player pointer (demo playback).
+    virtual Address SubjectPawn() noexcept { return 0; }
     virtual bool AcceptsProfile(std::uint16_t, const ItemProfile&) const noexcept { return true; }
     virtual std::uint16_t ProfileKey(std::uint16_t definition) const noexcept { return definition; }
     virtual bool OnItemPropertiesChanged(Address, bool, const ItemProfile&) noexcept { return true; }

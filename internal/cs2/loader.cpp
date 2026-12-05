@@ -123,12 +123,6 @@ int wmain(int argc, wchar_t** argv) {
                   << std::hex << " keychainBefore=" << status.keychainBefore << " keychainRemoved=" << status.keychainRemoved
                   << " keychainCreated=" << status.keychainCreated << std::dec << " keychainOnNodes=" << status.keychainOnNodes << " keychainCopies=" << status.keychainCopies << " keychainHudResets=" << status.keychainHudResets
                   << " skyState=" << status.skyState << " skyEntities=" << status.skyEntities << " skyUpdates=" << status.skyUpdates
-                  << " wallState=" << status.wallState << " wallTargets=" << status.wallTargets
-                  << " wallWrites=" << status.wallWrites << " wallFailures=" << status.wallFailures
-                  << " espState=" << status.espState << " espPlayers=" << status.espPlayers
-                  << " espFrames=" << status.espFrames << " espLastFrameUs=" << status.espLastFrameUs
-                  << " chamsState=" << status.chamsState << " chamsHooked=" << status.chamsHooked
-                  << " chamsApplied=" << status.chamsApplied << " chamsFaults=" << status.chamsFaults << " chamsGlowWrites=" << status.chamsGlowWrites
                   << " scanStatus=" << static_cast<int>(report.status) << " updated=" << report.updated
                   << " unchanged=" << report.unchanged << " skipped=" << report.skipped
                   << " handles=" << report.handles

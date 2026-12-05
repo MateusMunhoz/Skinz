@@ -66,7 +66,7 @@ const RectF Bounds[Count] = {
 }
 enum class Hit { None, Close, RailItem, Search, Skin, Condition, Slider, SeedMinus, SeedPlus, SeedField, SeedRandom,
                  Remove, ScrollThumb, RailThumb, StatToggle, StatField, StickerSlot, StickerClear, Sticker, StickerBack,
-                 Team, StickerMove, SkyOpen, Sky, SkyBack, WallOpen, WallBack, WallOption, KeychainOpen, KeychainClear, Keychain, KeychainBack, KeychainMove };
+                 Team, StickerMove, SkyOpen, Sky, SkyBack, KeychainOpen, KeychainClear, Keychain, KeychainBack, KeychainMove };
 // Botoes de posicao do adesivo (argumento de Hit::StickerMove). No chaveiro (Hit::KeychainMove)
 // os mesmos botoes movem x (setas horizontais), z (verticais) e y (os dois do meio).
 enum StickerMove : int { MoveLeft, MoveRight, MoveUp, MoveDown, RotateLeft, RotateRight, MoveReset, MoveCount };
@@ -221,7 +221,6 @@ struct MenuView::Impl {
     // ocupar as vagas das miniaturas com skins selecionadas ha muito tempo.
     BoundedCache<std::pair<unsigned, int>, std::unique_ptr<Bitmap>> previews{4};
     BoundedCache<std::uint32_t, std::unique_ptr<Bitmap>> stickerImages{64};
-    const bool standalone;
     // Cartoes ja renderizados (skin + estado): rolar a grade vira copia de bitmaps.
     BoundedCache<std::pair<const cs2::CatalogSkin*, int>, std::unique_ptr<Bitmap>> tiles{160};
     std::unique_ptr<StringFormat> lineFormat, paragraphFormat;
@@ -236,10 +235,6 @@ struct MenuView::Impl {
     std::function<std::uint16_t()> skyGet;
     std::function<void(std::uint16_t)> skySet;
     bool skyPicker = false;
-    // Walls: modo atual (0 off, 1 inimigos, 2 todos) e avanco ao proximo; aplica e salva na hora.
-    std::function<cs2::WallSettings()> wallGet;
-    std::function<void(cs2::WallOpt)> wallStep;
-    bool wallPanel = false;
     // Lista filtrada e ordenada do catalogo: refeita so quando a arma ou a busca mudam.
     std::vector<const cs2::CatalogSkin*> visible;
     std::wstring visibleQuery;
@@ -275,8 +270,8 @@ struct MenuView::Impl {
     bool keychainValid = false;
     std::mt19937 random{std::random_device{}()};
 
-    Impl(MenuModel& menuModel, std::wstring directory, bool standalonePreview)
-        : model(menuModel), thumbnails(std::move(directory)), standalone(standalonePreview) {
+    Impl(MenuModel& menuModel, std::wstring directory)
+        : model(menuModel), thumbnails(std::move(directory)) {
         for (auto* format : {&lineFormat, &paragraphFormat}) {
             *format = std::make_unique<StringFormat>(StringFormat::GenericTypographic());
             const bool wrap = format == &paragraphFormat;
@@ -544,16 +539,6 @@ struct MenuView::Impl {
             if (custom) Dot(skyButton.GetRight() - 12, skyButton.Y + 7, 5, Palette::Good); // ceu trocado
             Mark(skyButton, Hit::SkyOpen);
             right = skyButton.X - 8;
-        }
-        if (wallGet && wallStep) {
-            const RectF wallButton(right - 82, 9, 82, 34);
-            const bool active = cs2::AnyWallActive(wallGet());
-            Round(wallButton, 6, wallPanel ? Palette::Raised : IsHot(Hit::WallOpen) ? Palette::Key : Palette::Inset,
-                wallPanel ? Palette::Accent : Palette::Border);
-            Text(L"Walls", GetFont(Face::Display, 13.5f), active || wallPanel ? Palette::Text : Palette::Muted, wallButton, StringAlignmentCenter);
-            if (active) Dot(wallButton.GetRight() - 12, wallButton.Y + 7, 5, Palette::Good);
-            Mark(wallButton, Hit::WallOpen);
-            right = wallButton.X - 8;
         }
 
         // Preset em edicao: CT ou T (cada equipe com suas proprias skins). Pilula segmentada:
@@ -969,52 +954,6 @@ struct MenuView::Impl {
         g->Restore(outside);
         GridScrollbar(viewport, content);
     }
-    // Painel de Walls: glow e ESP em tres colunas, uma linha por opcao (WallOptions.hpp). Clicar numa
-    // linha avanca a opcao ao proximo valor; vale na hora e fica no INI.
-    void DrawWallPanel() {
-        using namespace Layout;
-        const RectF area(0, TitleH, W, H - TitleH);
-        if (!clip.IntersectsWith(area)) return;
-        for (const int section : {Section::Rail, Section::Catalog, Section::Inspector}) regions[section].clear();
-        marking = &regions[Section::Catalog];
-        Fill(area, Palette::Window);
-        const auto settings = wallGet();
-        Text(L"Walls", GetFont(Face::Condensed, 19), Palette::Text, {24, 64, 200, 24});
-        Text(L"glow desenhado pelo jogo e ESP por cima da tela", GetFont(Face::Sans, 12), Palette::Faint, {96, 68, 420, 20});
-        const RectF back(W - 24 - 120, 62, 120, 26);
-        Round(back, 6, IsHot(Hit::WallBack) ? Palette::Key : Palette::Plate, Palette::BorderStrong);
-        Text(L"Voltar às skins", GetFont(Face::Sans, 12), Palette::Text, back, StringAlignmentCenter);
-        Mark(back, Hit::WallBack);
-        constexpr float ColumnW = 372, ColumnGap = 22, RowH = 40, HeaderH = 30, Top = 104;
-        const auto drawRows = [&](float x, float& y, const wchar_t* title, int first, int last) {
-            Text(title, GetFont(Face::Semibold, 12), Palette::Faint, {x + 2, y, ColumnW, 18});
-            y += HeaderH - 6;
-            for (int i = first; i <= last; ++i, y += RowH) {
-                const auto option = static_cast<cs2::WallOpt>(i);
-                const RectF row(x, y, ColumnW, RowH - 6);
-                const bool active = cs2::IsActive(settings, option);
-                Round(row, 6, IsHot(Hit::WallOption, i) ? Palette::Hover : Palette::Plate, active ? Palette::Accent : Palette::Border);
-                Text(cs2::Info(option).label, GetFont(Face::Display, 13.5f), active ? Palette::Text : Palette::Muted,
-                    {row.X + 12, row.Y, row.Width - 150, row.Height}, StringAlignmentNear);
-                const int value = cs2::GetOption(settings, option);
-                if ((option >= cs2::WallOpt::ColorCT && option <= cs2::WallOpt::ColorAlly) || option == cs2::WallOpt::ColorVisible) {
-                    const RectF swatch(row.GetRight() - 56, row.Y + 8, 44, row.Height - 16);
-                    Round(swatch, 5, static_cast<unsigned>(value), Palette::BorderStrong);
-                } else {
-                    Text(cs2::ValueText(settings, option), GetFont(Face::Mono, 13), active ? Palette::Good : Palette::Faint,
-                        {row.GetRight() - 150, row.Y, 138, row.Height}, StringAlignmentFar);
-                }
-                Mark(row, Hit::WallOption, i);
-            }
-            y += 10;
-        };
-        float y = Top;
-        drawRows(24, y, L"GLOW E CHAMS", static_cast<int>(cs2::WallOpt::GlowTargets), static_cast<int>(cs2::WallOpt::GlowBomb));
-        float y1 = Top, y2 = Top;
-        drawRows(24 + ColumnW + ColumnGap, y1, L"ESP", static_cast<int>(cs2::WallOpt::EspTargets), static_cast<int>(cs2::WallOpt::Armor));
-        drawRows(24 + ColumnW + ColumnGap, y1, L"CORES", static_cast<int>(cs2::WallOpt::ColorCT), static_cast<int>(cs2::WallOpt::ColorVisible));
-        drawRows(24 + (ColumnW + ColumnGap) * 2, y2, L"ESP (CONTINUA\u00c7\u00c3O)", static_cast<int>(cs2::WallOpt::Weapon), static_cast<int>(cs2::WallOpt::EspFillAlpha));
-    }
     // Seletor de ceu: o primeiro cartao e o ceu do proprio mapa.
     void DrawSkyCatalog() {
         using namespace Layout;
@@ -1351,8 +1290,7 @@ struct MenuView::Impl {
             images.BeginPaint(); previews.BeginPaint(); tiles.BeginPaint(); stickerImages.BeginPaint();
             Fill(clip, Palette::Window);
             DrawTitleBar();
-            if (wallPanel && wallGet && wallStep) DrawWallPanel();
-            else { DrawRail(); DrawCatalog(); DrawInspector(); }
+            DrawRail(); DrawCatalog(); DrawInspector();
             g = nullptr;
         }
         BitBlt(dc, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top, buffer.dc, dirty.left, dirty.top, SRCCOPY);
@@ -1510,17 +1448,7 @@ struct MenuView::Impl {
         if (region.hit != Hit::SeedField && region.hit != Hit::StatField) EndSeedEdit(true);
         switch (region.hit) {
         case Hit::Close: PostMessageW(window, WM_CLOSE, 0, 0); break;
-        case Hit::WallOpen:
-            wallPanel = !wallPanel;
-            if (wallPanel) { skyPicker = false; CloseStickerPicker(); CloseKeychainPicker(); }
-            scroll = 0;
-            break;
-        case Hit::WallBack: wallPanel = false; scroll = 0; reveal = true; break;
-        case Hit::WallOption:
-            if (wallStep && region.argument >= 0 && region.argument < cs2::WallOptCount) wallStep(static_cast<cs2::WallOpt>(region.argument));
-            break;
         case Hit::SkyOpen:
-            wallPanel = false;
             skyPicker = !skyPicker;
             if (skyPicker) { CloseStickerPicker(); CloseKeychainPicker(); }
             scroll = 0; reveal = true;
@@ -1629,8 +1557,8 @@ struct MenuView::Impl {
     }
 };
 
-MenuView::MenuView(MenuModel& model, std::wstring thumbnails, bool standalone)
-    : impl_(std::make_unique<Impl>(model, std::move(thumbnails), standalone)) {}
+MenuView::MenuView(MenuModel& model, std::wstring thumbnails)
+    : impl_(std::make_unique<Impl>(model, std::move(thumbnails))) {}
 MenuView::~MenuView() = default;
 
 SIZE MenuView::WindowSize() const noexcept {
@@ -1648,32 +1576,10 @@ void MenuView::ReleaseCaches() {
     view.images.Clear(); view.previews.Clear(); view.tiles.Clear(); view.stickerImages.Clear();
     view.buffer.Release(); // a proxima pintura recria e desenha tudo
 }
-void MenuView::SetWallHandlers(std::function<cs2::WallSettings()> get, std::function<void(cs2::WallOpt)> step) {
-    impl_->wallGet = std::move(get); impl_->wallStep = std::move(step);
-}
 void MenuView::SetSkyHandlers(std::function<std::uint16_t()> get, std::function<void(std::uint16_t)> set) {
     impl_->skyGet = std::move(get); impl_->skySet = std::move(set);
 }
 
-bool MenuView::SavePreview(const std::wstring& path) {
-    auto& view=*impl_;
-    const auto size=WindowSize();
-    BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth=size.cx;info.bmiHeader.biHeight=-size.cy;
-    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
-    const auto dc=CreateCompatibleDC(nullptr);void* pixels=nullptr;
-    const auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
-    if (!dc||!bitmap) {if(dc)DeleteDC(dc);if(bitmap)DeleteObject(bitmap);return false;}
-    const auto old=SelectObject(dc,bitmap);
-    RECT rect{0,0,size.cx,size.cy};view.Paint(dc,rect,rect);
-    bool saved=false;
-    {
-        Gdiplus::Bitmap capture(bitmap,nullptr);
-        const CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
-        saved=capture.Save(path.c_str(),&png,nullptr)==Gdiplus::Ok;
-    }
-    SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);return saved;
-}
 void MenuView::SetStatus(HWND window, const std::wstring& status) {
     if (status == impl_->status) return;
     impl_->status = status;
@@ -1830,7 +1736,7 @@ bool MenuView::Handle(HWND window, UINT message, WPARAM wp, LPARAM lp, LRESULT& 
     }
     case WM_CHAR:
         if (view.EditSeed(static_cast<wchar_t>(wp))) { view.Invalidate(window, Section::Inspector); view.Invalidate(window, Section::Rail); return true; }
-        if (view.skyPicker || view.wallPanel) return true; // ceus e Walls nao tem busca
+        if (view.skyPicker) return true; // o seletor de ceu nao tem busca
         view.EditQuery(static_cast<wchar_t>(wp));
         view.ResetHover(window);
         view.Invalidate(window, Section::Catalog);

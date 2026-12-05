@@ -17153,6 +17153,150 @@
       "legacy": false,
       "min_wear": 0.06,
       "max_wear": 0.8
+    },
+    {
+      "weapon": 526,
+      "paint": 5,
+      "name": "★ Kukri Knife | Forest DDPAT (#5)",
+      "legacy": true,
+      "min_wear": 0.06,
+      "max_wear": 0.8
+    },
+    {
+      "weapon": 526,
+      "paint": 12,
+      "name": "★ Kukri Knife | Crimson Web (#12)",
+      "legacy": true,
+      "min_wear": 0.06,
+      "max_wear": 0.8
+    },
+    {
+      "weapon": 526,
+      "paint": 38,
+      "name": "★ Kukri Knife | Fade",
+      "legacy": false,
+      "min_wear": 0.0,
+      "max_wear": 0.08
+    },
+    {
+      "weapon": 526,
+      "paint": 42,
+      "name": "★ Kukri Knife | Blue Steel (#42)",
+      "legacy": true,
+      "min_wear": 0.0,
+      "max_wear": 1.0
+    },
+    {
+      "weapon": 526,
+      "paint": 43,
+      "name": "★ Kukri Knife | Stained (#43)",
+      "legacy": true,
+      "min_wear": 0.0,
+      "max_wear": 1.0
+    },
+    {
+      "weapon": 526,
+      "paint": 44,
+      "name": "★ Kukri Knife | Case Hardened (#44)",
+      "legacy": true,
+      "min_wear": 0.0,
+      "max_wear": 1.0
+    },
+    {
+      "weapon": 526,
+      "paint": 59,
+      "name": "★ Kukri Knife | Slaughter",
+      "legacy": false,
+      "min_wear": 0.01,
+      "max_wear": 0.26
+    },
+    {
+      "weapon": 526,
+      "paint": 72,
+      "name": "★ Kukri Knife | Safari Mesh",
+      "legacy": false,
+      "min_wear": 0.06,
+      "max_wear": 0.8
+    },
+    {
+      "weapon": 526,
+      "paint": 77,
+      "name": "★ Kukri Knife | Boreal Forest (#77)",
+      "legacy": true,
+      "min_wear": 0.06,
+      "max_wear": 0.8
+    },
+    {
+      "weapon": 526,
+      "paint": 143,
+      "name": "★ Kukri Knife | Urban Masked",
+      "legacy": false,
+      "min_wear": 0.06,
+      "max_wear": 0.8
+    },
+    {
+      "weapon": 526,
+      "paint": 175,
+      "name": "★ Kukri Knife | Scorched",
+      "legacy": false,
+      "min_wear": 0.06,
+      "max_wear": 0.8
+    },
+    {
+      "weapon": 526,
+      "paint": 735,
+      "name": "★ Kukri Knife | Night Stripe",
+      "legacy": false,
+      "min_wear": 0.06,
+      "max_wear": 0.8
+    },
+    {
+      "weapon": 526,
+      "paint": 1478,
+      "name": "★ Kukri Knife | Forest DDPAT (modelo novo)",
+      "legacy": false,
+      "min_wear": 0.06,
+      "max_wear": 0.8
+    },
+    {
+      "weapon": 526,
+      "paint": 1479,
+      "name": "★ Kukri Knife | Crimson Web (modelo novo)",
+      "legacy": false,
+      "min_wear": 0.06,
+      "max_wear": 0.8
+    },
+    {
+      "weapon": 526,
+      "paint": 1480,
+      "name": "★ Kukri Knife | Blue Steel (modelo novo)",
+      "legacy": false,
+      "min_wear": 0.0,
+      "max_wear": 1.0
+    },
+    {
+      "weapon": 526,
+      "paint": 1481,
+      "name": "★ Kukri Knife | Stained (modelo novo)",
+      "legacy": false,
+      "min_wear": 0.0,
+      "max_wear": 1.0
+    },
+    {
+      "weapon": 526,
+      "paint": 1482,
+      "name": "★ Kukri Knife | Case Hardened (modelo novo)",
+      "legacy": false,
+      "min_wear": 0.0,
+      "max_wear": 1.0
+    },
+    {
+      "weapon": 526,
+      "paint": 1483,
+      "name": "★ Kukri Knife | Boreal Forest (modelo novo)",
+      "legacy": false,
+      "min_wear": 0.06,
+      "max_wear": 0.8
     }
   ],
   "generated_by": "tools/gen_skin_catalog.py: entradas do snapshot original preservadas; pares ausentes acrescentados a partir do pak01_dir.vpk instalado"
