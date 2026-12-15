@@ -66,7 +66,7 @@ const RectF Bounds[Count] = {
 }
 enum class Hit { None, Close, RailItem, Search, Skin, Condition, Slider, SeedMinus, SeedPlus, SeedField, SeedRandom,
                  Remove, ScrollThumb, RailThumb, StatToggle, StatField, StickerSlot, StickerClear, Sticker, StickerBack,
-                 Team, StickerMove, SkyOpen, Sky, SkyBack, KeychainOpen, KeychainClear, Keychain, KeychainBack, KeychainMove };
+                 Team, StickerMove, SkyOpen, Sky, SkyBack, PresetOpen, PresetBack, PresetFilter, PresetName, PresetSave, PresetSelect, PresetLoad, PresetDelete, KeychainOpen, KeychainClear, Keychain, KeychainBack, KeychainMove };
 // Botoes de posicao do adesivo (argumento de Hit::StickerMove). No chaveiro (Hit::KeychainMove)
 // os mesmos botoes movem x (setas horizontais), z (verticais) e y (os dois do meio).
 enum StickerMove : int { MoveLeft, MoveRight, MoveUp, MoveDown, RotateLeft, RotateRight, MoveReset, MoveCount };
@@ -235,6 +235,13 @@ struct MenuView::Impl {
     std::function<std::uint16_t()> skyGet;
     std::function<void(std::uint16_t)> skySet;
     bool skyPicker = false;
+    // Painel de presets: lista a esquerda, skins do preset escolhido a direita.
+    bool presetPanel = false;
+    int presetFilter = -1;           // -1 todos, 0 CT, 1 T
+    int presetSelected = -1;         // indice em model.Presets()
+    int presetConfirmDelete = -1;    // 1o clique em Excluir pede confirmacao
+    std::wstring presetName, presetStatus;
+    float presetListScroll = 0, presetListMax = 0, presetDetailScroll = 0, presetDetailMax = 0;
     // Lista filtrada e ordenada do catalogo: refeita so quando a arma ou a busca mudam.
     std::vector<const cs2::CatalogSkin*> visible;
     std::wstring visibleQuery;
@@ -530,6 +537,16 @@ struct MenuView::Impl {
         Cross(close, IsHot(Hit::Close) ? Palette::Text : Palette::Muted);
         Mark(close, Hit::Close);
         float right = close.X - 8;
+        {
+            const RectF presets(right - 86, 9, 86, 34);
+            Round(presets, 6, presetPanel ? Palette::Raised : IsHot(Hit::PresetOpen) ? Palette::Key : Palette::Inset,
+                presetPanel ? Palette::Accent : Palette::Border);
+            Text(L"Presets", GetFont(Face::Display, 13.5f), presetPanel || !model.Presets().empty() ? Palette::Text : Palette::Muted,
+                presets, StringAlignmentCenter);
+            if (!model.Presets().empty()) Dot(presets.GetRight() - 12, presets.Y + 7, 5, Palette::Good);
+            Mark(presets, Hit::PresetOpen);
+            right = presets.X - 8;
+        }
         if (skyGet && skySet) {
             const RectF skyButton(right - 64, 9, 64, 34);
             const bool custom = skyGet() != 0;
@@ -1275,6 +1292,197 @@ struct MenuView::Impl {
 
 
     // Redesenha so a area suja no buffer persistente e copia esse retangulo para a tela.
+    // ---- painel de Presets -----------------------------------------------------------------
+    int PresetIndexOfId(unsigned id) const {
+        const auto& all = model.Presets();
+        for (std::size_t i = 0; i < all.size(); ++i) if (all[i].id == id) return static_cast<int>(i);
+        return -1;
+    }
+    // Presets que aparecem com o filtro atual (com CT/T escolhido, so os que tem skin dessa equipe).
+    std::vector<int> VisiblePresets() const {
+        std::vector<int> result;
+        const auto& all = model.Presets();
+        for (std::size_t i = 0; i < all.size(); ++i)
+            if (presetFilter < 0 || !MenuModel::PresetEntries(all[i].preset, presetFilter).empty()) result.push_back(static_cast<int>(i));
+        return result;
+    }
+    void OpenPresetPanel() {
+        presetPanel = true;
+        skyPicker = false; CloseStickerPicker(); CloseKeychainPicker(); EndSeedEdit(true);
+        presetStatus.clear(); presetConfirmDelete = -1; presetListScroll = presetDetailScroll = 0;
+    }
+    void SavePresetNow() {
+        presetStatus = model.SavePreset(presetName);
+        const bool ok = presetStatus.rfind(L"Preset salvo", 0) == 0 || presetStatus.rfind(L"Preset atualizado", 0) == 0;
+        if (ok) {
+            presetName.clear();
+            presetSelected = PresetIndexOfId(model.LastSavedPreset());
+            presetDetailScroll = 0;
+        }
+    }
+    void EditPresetName(wchar_t character) {
+        if (character == 13) SavePresetNow();
+        else if (character == 27) presetName.clear();
+        else if (character == 8) { if (!presetName.empty()) presetName.pop_back(); }
+        else if (character >= 32 && character != 127 && presetName.size() < MaxPresetName) presetName.push_back(character);
+    }
+    void DrawPresetPanel() {
+        using namespace Layout;
+        const RectF area(0, TitleH, W, H - TitleH);
+        if (!clip.IntersectsWith(area)) return;
+        for (const int section : {Section::Rail, Section::Catalog, Section::Inspector}) regions[section].clear();
+        marking = &regions[Section::Catalog];
+        Fill(area, Palette::Window);
+        constexpr float LeftX = 24, LeftW = 400, RightX = 448, RightW = W - 24 - RightX;
+        const auto& all = model.Presets();
+        const auto visible = VisiblePresets();
+        if (presetSelected >= static_cast<int>(all.size())) presetSelected = -1;
+        if (std::find(visible.begin(), visible.end(), presetSelected) == visible.end())
+            presetSelected = visible.empty() ? -1 : visible.front();
+
+        Text(L"Presets", GetFont(Face::Condensed, 19), Palette::Text, {LeftX, 64, 200, 24});
+        Text(L"guarde suas skins com um nome e carregue quando quiser", GetFont(Face::Sans, 12), Palette::Faint, {LeftX + 82, 68, 480, 20});
+        const RectF back(W - 24 - 120, 62, 120, 26);
+        Round(back, 6, IsHot(Hit::PresetBack) ? Palette::Key : Palette::Plate, Palette::BorderStrong);
+        Text(L"Voltar às skins", GetFont(Face::Sans, 12), Palette::Text, back, StringAlignmentCenter);
+        Mark(back, Hit::PresetBack);
+
+        // Filtro: todos, so CT ou so T (vale para a lista e para as skins do preset aberto).
+        static constexpr const wchar_t* chipNames[3] = {L"Todos", L"CT", L"T"};
+        for (int i = 0; i < 3; ++i) {
+            const RectF chip(LeftX + i * 78.0f, 100, 70, 28);
+            const bool selected = presetFilter + 1 == i;
+            const unsigned tint = i == 0 ? Palette::Accent : TeamColor[i - 1];
+            if (selected) Round(chip, 14, i == 0 ? Palette::Raised : Mix(Palette::Inset, tint, 0.24f),
+                                i == 0 ? Palette::Accent : Mix(Palette::Inset, tint, 0.62f));
+            else Round(chip, 14, IsHot(Hit::PresetFilter, i) ? Palette::Hover : Palette::Inset, Palette::Border);
+            Text(chipNames[i], GetFont(Face::Semibold, 13),
+                selected ? (i == 0 ? Palette::Text : Mix(tint, 0xffffff, 0.55f)) : Palette::Muted, chip, StringAlignmentCenter);
+            Mark(chip, Hit::PresetFilter, i);
+        }
+
+        // Salvar: nome livre; mesmo nome atualiza o preset.
+        Text(L"SALVAR AS SKINS ATUAIS", GetFont(Face::Semibold, 12), Palette::Faint, {LeftX + 2, 148, LeftW, 18});
+        const RectF field(LeftX, 170, LeftW - 112, 34), save(LeftX + LeftW - 102, 170, 102, 34);
+        Round(field, 6, Palette::Inset, presetName.empty() ? Palette::Border : Palette::Faint);
+        auto& body = GetFont(Face::Sans, 13);
+        const RectF inner(field.X + 12, field.Y, field.Width - 24, field.Height);
+        if (presetName.empty()) Text(L"Nome do preset", body, Palette::Faint, inner);
+        else {
+            Text(presetName, body, Palette::Text, inner);
+            Fill({inner.X + std::min(TextWidth(presetName, body), inner.Width) + 1, field.Y + 8, 1, 18}, Palette::Text);
+        }
+        Mark(field, Hit::PresetName);
+        const bool canSave = !presetName.empty();
+        Round(save, 6, canSave ? (IsHot(Hit::PresetSave) ? Palette::AccentHover : Palette::Accent) : Palette::Plate,
+            canSave ? Palette::None : Palette::Border);
+        Text(L"Salvar", GetFont(Face::Semibold, 13), canSave ? Palette::OnAccent : Palette::Faint, save, StringAlignmentCenter);
+        Mark(save, Hit::PresetSave);
+        if (!presetStatus.empty()) Text(presetStatus, GetFont(Face::Sans, 12), Palette::Muted, {LeftX + 2, 210, LeftW, 18});
+
+        // Lista
+        Text(L"PRESETS · " + std::to_wstring(visible.size()), GetFont(Face::Semibold, 12), Palette::Faint, {LeftX + 2, 238, LeftW, 18});
+        const RectF listPort(LeftX, 262, LeftW, H - 262 - 16);
+        constexpr float RowStep = 62, RowH = 56;
+        presetListMax = std::max(0.0f, visible.size() * RowStep - listPort.Height);
+        presetListScroll = std::clamp(presetListScroll, 0.0f, presetListMax);
+        {
+            const auto outside = g->Save();
+            g->SetClip(listPort, CombineModeIntersect);
+            for (std::size_t n = 0; n < visible.size(); ++n) {
+                const int index = visible[n];
+                const RectF row(LeftX, listPort.Y + n * RowStep - presetListScroll, LeftW - 12, RowH);
+                if (row.GetBottom() < listPort.Y || row.Y > listPort.GetBottom()) continue;
+                RectF hit = row;
+                if (hit.Intersect(listPort)) Mark(hit, Hit::PresetSelect, index);
+                const bool selected = index == presetSelected;
+                Round(row, 6, selected ? Palette::Raised : IsHot(Hit::PresetSelect, index) ? Palette::Hover : Palette::Plate,
+                    selected ? Palette::Accent : Palette::Border);
+                Text(all[static_cast<std::size_t>(index)].preset.name, GetFont(Face::Display, 14), Palette::Text,
+                    {row.X + 14, row.Y + 8, row.Width - 28, 20});
+                const auto counts = MenuModel::PresetCounts(all[static_cast<std::size_t>(index)].preset);
+                auto& mono = GetFont(Face::Mono, 12.5f);
+                Text(L"CT " + std::to_wstring(counts.first), mono, counts.first ? TeamColor[0] : Palette::Faint, {row.X + 14, row.Y + 31, 80, 18});
+                Text(L"T " + std::to_wstring(counts.second), mono, counts.second ? TeamColor[1] : Palette::Faint, {row.X + 94, row.Y + 31, 80, 18});
+            }
+            g->Restore(outside);
+        }
+        if (presetListMax > 0) {
+            const float height = std::max(30.0f, listPort.Height * listPort.Height / (visible.size() * RowStep));
+            const float y = listPort.Y + (listPort.Height - height) * presetListScroll / presetListMax;
+            Round({LeftX + LeftW - 5, y, 4, height}, 2, Palette::Scroll);
+        }
+        if (visible.empty()) {
+            Text(all.empty() ? L"Nenhum preset ainda. Escolha suas skins e salve aqui." : L"Nenhum preset com skins desta equipe.",
+                GetFont(Face::Sans, 13), Palette::Muted, {LeftX, listPort.Y + 18, LeftW - 12, 20}, StringAlignmentCenter);
+            return;
+        }
+
+        // Skins do preset escolhido
+        const auto& stored = all[static_cast<std::size_t>(presetSelected)];
+        Text(stored.preset.name, GetFont(Face::Condensed, 19), Palette::Text, {RightX, 100, RightW - 300, 26});
+        const auto counts = MenuModel::PresetCounts(stored.preset);
+        Text(L"CT " + std::to_wstring(counts.first) + L" skins   ·   T " + std::to_wstring(counts.second) + L" skins",
+            GetFont(Face::Mono, 12.5f), Palette::Faint, {RightX, 128, RightW - 300, 18});
+        const RectF remove(W - 24 - 140, 98, 140, 32), load(remove.X - 10 - 130, 98, 130, 32);
+        const bool confirming = presetConfirmDelete == presetSelected;
+        Round(load, 6, IsHot(Hit::PresetLoad) ? Palette::AccentHover : Palette::Accent);
+        Text(L"Carregar", GetFont(Face::Semibold, 13), Palette::OnAccent, load, StringAlignmentCenter);
+        Mark(load, Hit::PresetLoad);
+        Round(remove, 6, confirming ? Mix(Palette::Inset, 0xeb4b4b, 0.30f) : IsHot(Hit::PresetDelete) ? Palette::Key : Palette::Plate,
+            confirming ? 0xeb4b4b : Palette::BorderStrong);
+        Text(confirming ? L"Confirmar exclusão" : L"Excluir", GetFont(Face::Sans, 12.5f),
+            confirming ? 0xff8f8f : Palette::Text, remove, StringAlignmentCenter);
+        Mark(remove, Hit::PresetDelete);
+
+        const auto entries = MenuModel::PresetEntries(stored.preset, presetFilter);
+        const RectF port(RightX, 150, RightW, H - 150 - 16);
+        constexpr float EntryStep = 38, EntryH = 34, HeaderH = 30;
+        float content = 0;
+        {
+            int lastTeam = -1;
+            for (const auto& entry : entries) {
+                if (static_cast<int>(entry.team) != lastTeam) { lastTeam = static_cast<int>(entry.team); content += HeaderH; }
+                content += EntryStep;
+            }
+        }
+        presetDetailMax = std::max(0.0f, content - port.Height);
+        presetDetailScroll = std::clamp(presetDetailScroll, 0.0f, presetDetailMax);
+        if (entries.empty())
+            Text(presetFilter == 0 ? L"Este preset não tem skins de CT." : presetFilter == 1 ? L"Este preset não tem skins de T." : L"Este preset está vazio.",
+                GetFont(Face::Sans, 13), Palette::Muted, {RightX, port.Y + 18, RightW, 20}, StringAlignmentCenter);
+        const auto outside = g->Save();
+        g->SetClip(port, CombineModeIntersect);
+        float y = port.Y - presetDetailScroll;
+        int lastTeam = -1;
+        for (const auto& entry : entries) {
+            if (static_cast<int>(entry.team) != lastTeam) {
+                lastTeam = static_cast<int>(entry.team);
+                const unsigned tint = TeamColor[lastTeam];
+                Dot(RightX + 2, y + 9, 8, tint);
+                std::size_t count = 0;
+                for (const auto& other : entries) count += other.team == entry.team;
+                Text(std::wstring(lastTeam == 0 ? L"CT" : L"T") + L" · " + std::to_wstring(count),
+                    GetFont(Face::Semibold, 12.5f), Mix(tint, 0xffffff, 0.45f), {RightX + 16, y + 3, 200, 20});
+                y += HeaderH;
+            }
+            const RectF row(RightX, y, RightW - 12, EntryH);
+            y += EntryStep;
+            if (row.GetBottom() < port.Y || row.Y > port.GetBottom()) continue;
+            Round(row, 6, Palette::Plate, Palette::Border);
+            Dot(row.X + 12, row.Y + EntryH / 2 - 4, 8, entry.rarity ? entry.rarity : Palette::DotIdle);
+            Text(entry.weapon, GetFont(Face::Display, 13.5f), Palette::Text, {row.X + 30, row.Y, 150, EntryH});
+            Text(entry.skin, GetFont(Face::Sans, 13), Palette::Text, {row.X + 188, row.Y, 250, EntryH});
+            Text(entry.detail, GetFont(Face::Mono, 12), Palette::Muted, {row.X + 440, row.Y, row.Width - 452, EntryH}, StringAlignmentFar);
+        }
+        g->Restore(outside);
+        if (presetDetailMax > 0) {
+            const float height = std::max(30.0f, port.Height * port.Height / content);
+            const float top = port.Y + (port.Height - height) * presetDetailScroll / presetDetailMax;
+            Round({RightX + RightW - 5, top, 4, height}, 2, Palette::Scroll);
+        }
+    }
+
     void Paint(HDC dc, const RECT& client, RECT dirty) {
         const int width = std::max<int>(client.right - client.left, 1), height = std::max<int>(client.bottom - client.top, 1);
         if (buffer.Ensure(dc, width, height)) dirty = client;
@@ -1290,7 +1498,8 @@ struct MenuView::Impl {
             images.BeginPaint(); previews.BeginPaint(); tiles.BeginPaint(); stickerImages.BeginPaint();
             Fill(clip, Palette::Window);
             DrawTitleBar();
-            DrawRail(); DrawCatalog(); DrawInspector();
+            if (presetPanel) DrawPresetPanel();
+            else { DrawRail(); DrawCatalog(); DrawInspector(); }
             g = nullptr;
         }
         BitBlt(dc, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top, buffer.dc, dirty.left, dirty.top, SRCCOPY);
@@ -1446,8 +1655,36 @@ struct MenuView::Impl {
     }
     void Click(HWND window, const HitRegion& region, PointF point) {
         if (region.hit != Hit::SeedField && region.hit != Hit::StatField) EndSeedEdit(true);
+        if (region.hit != Hit::PresetDelete) presetConfirmDelete = -1;
         switch (region.hit) {
         case Hit::Close: PostMessageW(window, WM_CLOSE, 0, 0); break;
+        case Hit::PresetOpen:
+            if (presetPanel) presetPanel = false;
+            else OpenPresetPanel();
+            scroll = 0; reveal = true;
+            break;
+        case Hit::PresetBack: presetPanel = false; scroll = 0; reveal = true; break;
+        case Hit::PresetFilter:
+            presetFilter = region.argument - 1;
+            presetListScroll = presetDetailScroll = 0; presetConfirmDelete = -1;
+            break;
+        case Hit::PresetName: break;
+        case Hit::PresetSave: SavePresetNow(); break;
+        case Hit::PresetSelect:
+            presetSelected = region.argument; presetDetailScroll = 0; presetConfirmDelete = -1;
+            break;
+        case Hit::PresetLoad:
+            if (presetSelected >= 0) {
+                presetStatus = model.LoadPreset(static_cast<std::size_t>(presetSelected));
+                visibleValid = false; scroll = 0; reveal = true; revealRail = true;
+            }
+            break;
+        case Hit::PresetDelete:
+            if (presetSelected < 0) break;
+            if (presetConfirmDelete != presetSelected) { presetConfirmDelete = presetSelected; break; }
+            presetStatus = model.DeletePreset(static_cast<std::size_t>(presetSelected));
+            presetConfirmDelete = -1; presetSelected = -1; presetDetailScroll = 0;
+            break;
         case Hit::SkyOpen:
             skyPicker = !skyPicker;
             if (skyPicker) { CloseStickerPicker(); CloseKeychainPicker(); }
@@ -1681,7 +1918,14 @@ bool MenuView::Handle(HWND window, UINT message, WPARAM wp, LPARAM lp, LRESULT& 
         const PointF point{cursor.x / view.scale, cursor.y / view.scale};
         const float steps = GET_WHEEL_DELTA_WPARAM(wp) / 120.0f;
         view.ResetHover(window);
-        if (point.X < Layout::RailW && point.Y >= Layout::TitleH) {
+        if (view.presetPanel) {
+            if (point.Y >= Layout::TitleH) {
+                auto& offset = point.X < 436 ? view.presetListScroll : view.presetDetailScroll;
+                const float limit = point.X < 436 ? view.presetListMax : view.presetDetailMax;
+                offset = std::clamp(offset - steps * 62.0f, 0.0f, limit);
+                repaint();
+            }
+        } else if (point.X < Layout::RailW && point.Y >= Layout::TitleH) {
             view.railScroll = std::clamp(view.railScroll - steps * Layout::RowH * 3, 0.0f, view.railMax);
             view.Invalidate(window, Section::Rail);
         } else if (point.X >= Layout::CatalogX && point.X < Layout::InspectorX && point.Y >= Layout::GridTop) {
@@ -1720,11 +1964,18 @@ bool MenuView::Handle(HWND window, UINT message, WPARAM wp, LPARAM lp, LRESULT& 
     }
     case WM_PASTE: {
         if (!OpenClipboard(window)) return true;
+        const bool intoPresetName = view.presetPanel;
         struct ClipboardGuard { ~ClipboardGuard() { CloseClipboard(); } } clipboardGuard;
         const auto data = GetClipboardData(CF_UNICODETEXT);
         if (const auto* text = data ? static_cast<const wchar_t*>(GlobalLock(data)) : nullptr) {
             struct TextGuard { HGLOBAL data; ~TextGuard() { GlobalUnlock(data); } } textGuard{data};
             const auto capacity = GlobalSize(data) / sizeof(wchar_t);
+            if (intoPresetName) {
+                for (std::size_t i = 0; i < capacity && text[i] && view.presetName.size() < MaxPresetName; ++i)
+                    if (text[i] >= 32 && text[i] != 127) view.presetName.push_back(text[i]);
+                InvalidateRect(window, nullptr, FALSE);
+                return true;
+            }
             auto query = view.replaceQuery ? std::wstring{} : model.Query();
             for (std::size_t i = 0; i < capacity && text[i] && query.size() < 40; ++i)
                 if (text[i] >= 32 && text[i] != 127) query.push_back(text[i]);
@@ -1736,6 +1987,7 @@ bool MenuView::Handle(HWND window, UINT message, WPARAM wp, LPARAM lp, LRESULT& 
     }
     case WM_CHAR:
         if (view.EditSeed(static_cast<wchar_t>(wp))) { view.Invalidate(window, Section::Inspector); view.Invalidate(window, Section::Rail); return true; }
+        if (view.presetPanel) { view.EditPresetName(static_cast<wchar_t>(wp)); repaint(); return true; }
         if (view.skyPicker) return true; // o seletor de ceu nao tem busca
         view.EditQuery(static_cast<wchar_t>(wp));
         view.ResetHover(window);

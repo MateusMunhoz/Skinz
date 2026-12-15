@@ -226,6 +226,85 @@ int main() try {
         Check(teams.Slot() != 16 && ui::MenuModel::AvailableFor(teams.Slot(), ui::Team::T) && teams.Current().kind == ui::Kind::Rifle,
               "Switching to T kept a CT-only rifle selected");
     }
+    // Presets: salvar com nome livre, listar com filtro CT/T, carregar e apagar.
+    {
+        instrumentation::ProfileTable ct, t;
+        ui::MenuModel* self = nullptr;
+        unsigned published = 0;
+        const auto profile = [](unsigned weapon, int paint, float wear) {
+            const auto* skin = cs2::FindSkin(weapon, paint);
+            Check(skin != nullptr, "Preset test skin missing");
+            instrumentation::ItemProfile item{true, paint, wear, 0, -1, skin->legacy};
+            return item;
+        };
+        ct[9] = profile(9, 344, 0.02f);
+        t[9] = profile(9, 344, 0.02f);
+        t[7] = profile(7, 282, 0.05f);
+        t[7].seed = 661;
+        ct[16] = profile(16, 255, 0.03f);
+        ui::MenuModel presets(ct, t, [&](unsigned slot, const instrumentation::ItemProfile& next) {
+            ++published;
+            (ui::MenuModel::TeamOfSlot(slot, self->CurrentTeam()) == ui::Team::T ? t : ct)[static_cast<std::uint16_t>(slot)] = next;
+            return ui::PublishResult{true, L"saved"};
+        }, [] {});
+        self = &presets;
+        std::vector<unsigned> erased;
+        std::vector<std::pair<unsigned, ui::Preset>> disk;
+        presets.SetPresets({}, [&](unsigned id, const ui::Preset& preset) { disk.emplace_back(id, preset); return true; },
+                           [&](unsigned id) { erased.push_back(id); return true; });
+        Check(std::wcscmp(presets.SavePreset(L"   "), L"Digite um nome para o preset.") == 0, "Blank preset name accepted");
+        Check(std::wcscmp(presets.SavePreset(L"  Meu Preset \t"), L"Preset salvo.") == 0 && presets.Presets().size() == 1 &&
+              presets.Presets()[0].preset.name == L"Meu Preset" && disk.size() == 1, "Preset not saved with a trimmed name");
+        const ui::Preset saved0 = presets.Presets()[0].preset; // copia: a lista muda adiante
+        const auto counts = ui::MenuModel::PresetCounts(saved0);
+        Check(counts.first == 2 && counts.second == 2, "Preset CT/T skin counts wrong");
+        const auto all = ui::MenuModel::PresetEntries(saved0);
+        Check(all.size() == 4 && all.front().team == ui::Team::CT && all.back().team == ui::Team::T, "Preset entries not CT first");
+        const auto onlyT = ui::MenuModel::PresetEntries(saved0, 1);
+        Check(onlyT.size() == 2 && onlyT[0].weapon == L"AK-47" && onlyT[0].detail.find(L"661") != std::wstring::npos, "T filter or detail wrong");
+        for (const auto& entry : ui::MenuModel::PresetEntries(saved0, 0)) Check(entry.team == ui::Team::CT, "CT filter leaked T entries");
+        Check(std::wcscmp(presets.SavePreset(L"meu PRESET"), L"Preset atualizado.") == 0 && presets.Presets().size() == 1 &&
+              disk.size() == 2 && disk[1].first == disk[0].first, "Same name (any case) did not update the preset");
+        Check(std::wcscmp(presets.SavePreset(L"Outro"), L"Preset salvo.") == 0 && presets.Presets()[1].id != presets.Presets()[0].id,
+              "Second preset reused an id");
+        // Carregar traz tudo de volta e desliga o que o preset nao tem.
+        ct[9].enabled = false; t[7].paintKit = 180; t[63] = profile(63, 12, 0.1f);
+        const auto before = published;
+        Check(std::wcscmp(presets.LoadPreset(0), L"Preset carregado.") == 0, "Preset load failed");
+        Check(ct[9].enabled && ct[9].paintKit == 344 && t[7].paintKit == 282 && t[7].seed == 661 && !t[63].enabled && published - before >= 3,
+              "Preset load did not restore every changed slot");
+        Check(presets.CurrentTeam() == ui::Team::CT, "Preset load changed the editing team");
+        const auto again = published;
+        presets.LoadPreset(0);
+        Check(published == again, "Loading an already-loaded preset published again");
+        Check(std::wcscmp(presets.DeletePreset(0), L"Preset apagado.") == 0 && presets.Presets().size() == 1 && erased.size() == 1,
+              "Preset not deleted");
+        Check(std::wcscmp(presets.LoadPreset(9), L"Preset inexistente.") == 0, "Out-of-range preset loaded");
+        // Formato em texto: ida e volta sem perder campos; lixo do arquivo e descartado.
+        instrumentation::ItemProfile rich = profile(7, 282, 0.0723f);
+        rich.seed = 412; rich.statTrak = 12; rich.stickers = {37, 0, 60, 0, 0};
+        rich.placements[0] = {0.05f, -0.02f, 15.0f};
+        rich.keychain.id = 72; rich.keychain.seed = 5; rich.keychain.x = 1.5f;
+        instrumentation::ItemProfile back;
+        Check(ui::ParseProfile(ui::FormatProfile(rich), back) && back.paintKit == 282 && back.seed == 412 && back.statTrak == 12 &&
+              back.stickers == rich.stickers && back.placements[0] == rich.placements[0] && back.keychain == rich.keychain &&
+              std::fabs(back.wear - 0.0723f) < 0.0001f, "Profile text round trip lost fields");
+        Check(!ui::ParseProfile(L"1;5;nope;1;0;0;-1", back) && !ui::ParseProfile(L"1;5", back) && !ui::ParseProfile(L"1;5;0.1;1;0;9999;-1", back),
+              "Malformed profile text accepted");
+        ui::Preset restored;
+        Check(ui::FromFields(ui::ToFields(saved0), restored) && restored.name == saved0.name && restored.ct.size() == 2 && restored.t.size() == 2,
+              "Preset fields round trip failed");
+        Check(!ui::FromFields({{L"CT.9", L"1;344;0.02;0;0;0;-1"}}, restored), "Preset without a name accepted");
+        // Do disco: AK-47 no CT nao existe (so T) e slot desconhecido e descartado.
+        ui::Preset junk;
+        junk.name = L"Lixo";
+        junk.ct[7] = profile(7, 282, 0.05f);
+        junk.ct[9] = profile(9, 344, 0.02f);
+        junk.ct[9999] = profile(9, 344, 0.02f);
+        presets.SetPresets({{5, junk}}, nullptr, nullptr);
+        Check(presets.Presets().size() == 1 && presets.Presets()[0].preset.ct.size() == 1 && presets.Presets()[0].preset.ct.count(9) == 1,
+              "Invalid preset entries survived loading");
+    }
     const auto finalPublications = publications;
     menu.Stop(); menu.Stop(); menu.Apply();
     Check(menu.Stopped() && stops == 1 && publications == finalPublications, "Stopped menu still publishes or stops twice");

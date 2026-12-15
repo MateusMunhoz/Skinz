@@ -6,10 +6,12 @@
 #include "cs2/WearableSettings.hpp"
 #include "cs2/SkyCatalog.hpp"
 #include "cs2/GloveChanger.hpp"
+#include <algorithm>
 #include <atomic>
 #include <array>
 #include <cwchar>
 #include <string>
+#include <vector>
 #include <memory>
 extern "C" BOOL WINAPI GetCS2IntegrationStatus(CS2IntegrationStatus*);
 extern "C" void WINAPI StopCS2Callbacks();
@@ -255,6 +257,55 @@ ui::PublishResult PublishProfile(unsigned slot, const instrumentation::ItemProfi
         saved = WritePrivateProfileStringW(section.c_str(), field.first, field.second.c_str(), iniPath.c_str()) && saved;
     return {true, saved ? L"Perfil publicado e salvo. Aguardando jogador local." : L"Perfil publicado; n\u00e3o foi poss\u00edvel salvar o INI."};
 }
+// Presets nomeados: um arquivo proprio (OfflinePresets.ini) ao lado da DLL, secoes "Preset.<id>".
+// Criado em UTF-16 para o nome aceitar qualquer letra.
+std::wstring PresetsPath() { return ModuleDirectory() + L"OfflinePresets.ini"; }
+std::wstring PresetSection(unsigned id) { return L"Preset." + std::to_wstring(id); }
+std::vector<ui::StoredPreset> LoadPresets() {
+    std::vector<ui::StoredPreset> list;
+    const auto path = PresetsPath();
+    std::vector<wchar_t> names(32768, 0), body(65536, 0);
+    GetPrivateProfileSectionNamesW(names.data(), static_cast<DWORD>(names.size()), path.c_str());
+    for (const wchar_t* name = names.data(); *name; name += std::wcslen(name) + 1) {
+        if (std::wcsncmp(name, L"Preset.", 7) != 0) continue;
+        wchar_t* end = nullptr;
+        const auto id = std::wcstoul(name + 7, &end, 10);
+        if (!end || *end || id == 0 || id > 100000) continue;
+        std::fill(body.begin(), body.end(), L'\0');
+        GetPrivateProfileSectionW(name, body.data(), static_cast<DWORD>(body.size()), path.c_str());
+        ui::PresetFields fields;
+        for (const wchar_t* line = body.data(); *line; line += std::wcslen(line) + 1) {
+            const auto* equals = std::wcschr(line, L'=');
+            if (equals) fields.emplace_back(std::wstring(line, equals), std::wstring(equals + 1));
+        }
+        ui::Preset preset;
+        if (ui::FromFields(fields, preset)) list.push_back({static_cast<unsigned>(id), std::move(preset)});
+    }
+    std::sort(list.begin(), list.end(), [](const ui::StoredPreset& a, const ui::StoredPreset& b) { return a.id < b.id; });
+    return list;
+}
+bool SavePresetToDisk(unsigned id, const ui::Preset& preset) {
+    const auto path = PresetsPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            const unsigned char bom[2]{0xFF, 0xFE};
+            DWORD written = 0;
+            WriteFile(file, bom, sizeof(bom), &written, nullptr);
+            CloseHandle(file);
+        }
+    }
+    const auto section = PresetSection(id);
+    WritePrivateProfileStringW(section.c_str(), nullptr, nullptr, path.c_str()); // chaves antigas somem
+    bool saved = true;
+    for (const auto& field : ui::ToFields(preset))
+        saved = WritePrivateProfileStringW(section.c_str(), field.first.c_str(), field.second.c_str(), path.c_str()) != FALSE && saved;
+    return saved;
+}
+bool ErasePresetFromDisk(unsigned id) {
+    const auto section = PresetSection(id);
+    return WritePrivateProfileStringW(section.c_str(), nullptr, nullptr, PresetsPath().c_str()) != FALSE;
+}
 struct MenuContext {
     ui::MenuModel model;
     ui::MenuView menu;
@@ -369,6 +420,7 @@ DWORD CreateNativeMenu() try {
     candidate->menu.FitViewport({client.right, client.bottom});
     const auto size = candidate->menu.WindowSize();
     context = candidate.release();
+    context->model.SetPresets(LoadPresets(), SavePresetToDisk, ErasePresetFromDisk);
     view = &context->menu;
     panel = CreateWindowExW(0, cls.lpszClassName, L"CS2 Offline SkinChanger", WS_CHILD | WS_CLIPSIBLINGS,
         (client.right - size.cx) / 2, (client.bottom - size.cy) / 2, size.cx, size.cy,

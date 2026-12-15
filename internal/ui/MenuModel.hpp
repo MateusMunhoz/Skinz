@@ -5,9 +5,11 @@
 #include "EquipmentCatalog.hpp"
 #include "../cs2/StickerCatalog.hpp"
 #include "SkinRarity.hpp"
+#include "PresetStore.hpp"
 #include <cmath>
 #include <cwchar>
 #include <cwctype>
+#include <algorithm>
 #include <iterator>
 #include <functional>
 #include <string>
@@ -58,6 +60,15 @@ inline const wchar_t* WearLabel(float wear) noexcept {
 
 struct PublishResult { bool accepted; const wchar_t* status; };
 enum class Team { CT, T };
+
+// Uma linha da lista de skins de um preset (so perfis ativos).
+struct PresetEntry {
+    Team team = Team::CT;
+    unsigned slot = 0;
+    std::wstring weapon, skin, detail;
+    unsigned rarity = 0; // cor da raridade; 0 = desconhecida
+};
+struct StoredPreset { unsigned id = 0; Preset preset; };
 
 class MenuModel {
 public:
@@ -127,6 +138,10 @@ public:
         const auto& table = TableFor(slot);
         const auto found = table.find(static_cast<std::uint16_t>(slot));
         if (found != table.end()) return found->second;
+        return Blank(slot);
+    }
+    // Perfil desativado de um equipamento ainda sem configuracao.
+    static instrumentation::ItemProfile Blank(unsigned slot) {
         instrumentation::ItemProfile blank{false};
         if (slot == KnifeSlot) { blank.knifeDefinition = 507; blank.legacyModel = false; }
         if (slot == GloveSlot) { blank.knifeDefinition = 5030; blank.paintKit = 10038; blank.wear = 0.06f; blank.legacyModel = false; }
@@ -352,6 +367,127 @@ public:
         return count;
     }
 
+    // ---- presets -----------------------------------------------------------
+    // save/erase: o dono grava e apaga no disco (podem ser nulos: so em memoria).
+    using PresetSink = std::function<bool(unsigned id, const Preset&)>;
+    using PresetEraser = std::function<bool(unsigned id)>;
+    void SetPresets(std::vector<StoredPreset> presets, PresetSink save, PresetEraser erase) {
+        presets_.clear();
+        for (auto& stored : presets) {
+            Sanitize(stored.preset);
+            if (!stored.preset.name.empty() && stored.id) presets_.push_back(std::move(stored));
+        }
+        saveSink_ = std::move(save); eraseSink_ = std::move(erase);
+    }
+    const std::vector<StoredPreset>& Presets() const noexcept { return presets_; }
+    // Guarda as skins ativas agora (CT e T) sob este nome; nome ja existente = atualiza.
+    const wchar_t* SavePreset(const std::wstring& rawName) {
+        const auto name = CleanPresetName(rawName);
+        if (name.empty()) return L"Digite um nome para o preset.";
+        Preset snapshot = Snapshot(name);
+        if (snapshot.ct.empty() && snapshot.t.empty()) return L"Nenhuma skin ativa para salvar.";
+        auto existing = std::find_if(presets_.begin(), presets_.end(),
+            [&](const StoredPreset& stored) { return SamePresetName(stored.preset.name, name); });
+        const bool update = existing != presets_.end();
+        unsigned id = update ? existing->id : 1;
+        if (!update) for (const auto& stored : presets_) id = std::max(id, stored.id + 1);
+        if (saveSink_ && !saveSink_(id, snapshot)) return L"N\u00e3o foi poss\u00edvel salvar o preset.";
+        if (update) existing->preset = std::move(snapshot);
+        else presets_.push_back({id, std::move(snapshot)});
+        lastSavedPreset_ = id;
+        return update ? L"Preset atualizado." : L"Preset salvo.";
+    }
+    // Id do ultimo preset salvo ou atualizado (para a lista selecionar), 0 = nenhum.
+    unsigned LastSavedPreset() const noexcept { return lastSavedPreset_; }
+    // Aplica o preset ao jogo: CT e T, armas, faca, luvas e agentes. O que o preset nao
+    // tem fica desativado. Uma equipe de cada vez, pelo mesmo caminho do botao Aplicar.
+    const wchar_t* LoadPreset(std::size_t index) {
+        if (stopped_) return L"Integra\u00e7\u00e3o parada. Reinicie o jogo para reativar.";
+        if (index >= presets_.size()) return L"Preset inexistente.";
+        const auto& preset = presets_[index].preset;
+        const Team original = team_;
+        unsigned failed = 0;
+        for (const Team team : {Team::CT, Team::T}) {
+            team_ = team;
+            const auto& wanted = team == Team::T ? preset.t : preset.ct;
+            for (const auto& equipment : EquipmentList) {
+                const unsigned slot = equipment.definition;
+                if (!AvailableFor(slot, team)) continue;
+                const auto found = wanted.find(static_cast<std::uint16_t>(slot));
+                auto next = found != wanted.end() && found->second.enabled ? found->second : Blank(slot);
+                if (next.enabled) {
+                    // Como Apply: o que e publicado ja vem normalizado (desgaste preso ao acabamento etc.).
+                    if (!NormalizeEquipment(slot, next)) { ++failed; continue; }
+                    if (const auto* skin = FindEquipmentSkin(CatalogDefinition(slot, next), next.paintKit)) next.legacyModel = skin->legacy;
+                }
+                if (SameProfile(Saved(slot), next)) continue;
+                if (!publish_(slot, next).accepted) ++failed;
+            }
+        }
+        team_ = original;
+        draft_ = Saved(Slot());
+        return failed ? L"Preset carregado, mas algumas pe\u00e7as foram recusadas." : L"Preset carregado.";
+    }
+    const wchar_t* DeletePreset(std::size_t index) {
+        if (index >= presets_.size()) return L"Preset inexistente.";
+        if (eraseSink_ && !eraseSink_(presets_[index].id)) return L"N\u00e3o foi poss\u00edvel apagar o preset.";
+        presets_.erase(presets_.begin() + static_cast<std::ptrdiff_t>(index));
+        return L"Preset apagado.";
+    }
+    // Nome do equipamento de uma linha do preset (a faca/luva mostra o modelo escolhido).
+    static std::wstring PresetWeaponLabel(unsigned slot, const instrumentation::ItemProfile& profile) {
+        if (slot == KnifeSlot || slot == GloveSlot) {
+            if (const auto* glove = cs2::FindGloveModel(profile.knifeDefinition)) return glove->name;
+            if (const auto* knife = cs2::FindKnife(profile.knifeDefinition)) {
+                std::wstring label = knife->name;
+                const std::wstring suffix = L" Knife";
+                if (label.size() > suffix.size() && label.compare(label.size() - suffix.size(), suffix.size(), suffix) == 0)
+                    label.resize(label.size() - suffix.size());
+                return label;
+            }
+            return slot == KnifeSlot ? L"Faca" : L"Luvas";
+        }
+        for (const auto& equipment : EquipmentList) if (equipment.definition == slot) return equipment.name;
+        return L"#" + std::to_wstring(slot);
+    }
+    // Skins ativas do preset na ordem do menu, CT antes de T; team = -1 todas, 0 CT, 1 T.
+    static std::vector<PresetEntry> PresetEntries(const Preset& preset, int team = -1) {
+        std::vector<PresetEntry> entries;
+        for (const Team which : {Team::CT, Team::T}) {
+            if (team >= 0 && static_cast<int>(which) != team) continue;
+            const auto& table = which == Team::T ? preset.t : preset.ct;
+            for (const auto& equipment : EquipmentList) {
+                const auto found = table.find(static_cast<std::uint16_t>(equipment.definition));
+                if (found == table.end() || !found->second.enabled) continue;
+                const auto& profile = found->second;
+                const auto* skin = FindEquipmentSkin(CatalogDefinition(equipment.definition, profile), profile.paintKit);
+                if (!skin) continue;
+                PresetEntry entry;
+                entry.team = which; entry.slot = equipment.definition;
+                entry.weapon = PresetWeaponLabel(equipment.definition, profile);
+                entry.skin = ShortName(*skin);
+                const auto* rarity = FindRarity(skin->weapon, skin->paint);
+                entry.rarity = rarity ? rarity->color : 0u;
+                if (!IsWearableSlot(equipment.definition)) {
+                    wchar_t wear[32]{};
+                    std::swprintf(wear, std::size(wear), L"%.2f", static_cast<double>(profile.wear));
+                    entry.detail = wear;
+                    if (profile.seed > 0) entry.detail += L" \u00b7 Padr\u00e3o " + std::to_wstring(profile.seed);
+                    if (profile.statTrak >= 0) entry.detail += L" \u00b7 StatTrak";
+                    std::size_t stickers = 0;
+                    for (const auto sticker : profile.stickers) stickers += sticker != 0;
+                    if (stickers) entry.detail += L" \u00b7 " + std::to_wstring(stickers) + (stickers == 1 ? L" adesivo" : L" adesivos");
+                    if (profile.keychain.id) entry.detail += L" \u00b7 Chaveiro";
+                }
+                entries.push_back(std::move(entry));
+            }
+        }
+        return entries;
+    }
+    static std::pair<std::size_t, std::size_t> PresetCounts(const Preset& preset) {
+        return {PresetEntries(preset, 0).size(), PresetEntries(preset, 1).size()};
+    }
+
     // Valida o rascunho e o entrega ao dono. Devolve o texto de status.
     const wchar_t* Apply() {
         if (stopped_) return L"Integra\u00e7\u00e3o parada. Reinicie o jogo para reativar.";
@@ -373,6 +509,48 @@ public:
     }
 
 private:
+    static bool SameProfile(const instrumentation::ItemProfile& a, const instrumentation::ItemProfile& b) noexcept {
+        if (!a.enabled && !b.enabled) return true;
+        return a.enabled == b.enabled && a.paintKit == b.paintKit && a.knifeDefinition == b.knifeDefinition &&
+            a.seed == b.seed && a.statTrak == b.statTrak && a.stickers == b.stickers && a.placements == b.placements &&
+            a.keychain == b.keychain && std::fabs(a.wear - b.wear) <= 0.0005f;
+    }
+    // Skins ativas das duas equipes, como estao publicadas agora.
+    Preset Snapshot(const std::wstring& name) const {
+        Preset preset;
+        preset.name = name;
+        for (const Team team : {Team::CT, Team::T}) {
+            const auto& table = team == Team::T ? *t_ : *ct_;
+            for (const auto& equipment : EquipmentList) {
+                const unsigned slot = equipment.definition;
+                if (!AvailableFor(slot, team)) continue;
+                const auto found = table.find(static_cast<std::uint16_t>(slot));
+                if (found == table.end() || !found->second.enabled) continue;
+                if (!FindEquipmentSkin(CatalogDefinition(slot, found->second), found->second.paintKit)) continue;
+                (team == Team::T ? preset.t : preset.ct)[static_cast<std::uint16_t>(slot)] = found->second;
+            }
+        }
+        return preset;
+    }
+    // Presets vindos do disco: so equipamentos da equipe, perfis ativos e validos.
+    static void Sanitize(Preset& preset) {
+        for (const Team team : {Team::CT, Team::T}) {
+            auto& table = team == Team::T ? preset.t : preset.ct;
+            for (auto entry = table.begin(); entry != table.end();) {
+                const unsigned slot = entry->first;
+                bool keep = entry->second.enabled && AvailableFor(slot, team) &&
+                    std::any_of(std::begin(EquipmentList), std::end(EquipmentList),
+                                [&](const Equipment& equipment) { return equipment.definition == slot; });
+                if (keep) keep = NormalizeEquipment(slot, entry->second) &&
+                    FindEquipmentSkin(CatalogDefinition(slot, entry->second), entry->second.paintKit) != nullptr;
+                if (keep) {
+                    if (const auto* skin = FindEquipmentSkin(CatalogDefinition(slot, entry->second), entry->second.paintKit))
+                        entry->second.legacyModel = skin->legacy;
+                    ++entry;
+                } else entry = table.erase(entry);
+            }
+        }
+    }
     void FitToSkin() noexcept {
         if (const auto* skin = Skin()) {
             draft_.legacyModel = skin->legacy;
@@ -394,6 +572,10 @@ private:
     instrumentation::ItemProfile draft_;
     std::wstring query_;
     bool stopped_ = false;
+    std::vector<StoredPreset> presets_;
+    PresetSink saveSink_;
+    PresetEraser eraseSink_;
+    unsigned lastSavedPreset_ = 0;
 };
 
 } // namespace ui
