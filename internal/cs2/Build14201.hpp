@@ -14,6 +14,7 @@
 // +0xF30 near 0x270x; engine2 .text +0x70 near 0x6Dx, .data unchanged; schema unchanged.
 // Previously (1.41.9.8 -> 1.41.9.9): client.dll code shifted (+0x50 near 0x113xxxx-0x119xxxx,
 // +0x60 near 0x14Exxxx, interface vtable +0x10); .data, RTTI, schema and engine2 unchanged.
+// 2026-12-15: engine2 BuildNumber global moved -4 (0x6B2D1C -> 0x6B2D18; read as 14201 in the running game).
 // In-game operation of this revision remains unverified.
 // Updating these values requires rechecking the ABI, not just the build number.
 namespace cs2::build14201 {
@@ -23,7 +24,7 @@ inline constexpr std::uint32_t ClientImageSize = 0x2996000;
 inline constexpr std::uint32_t EngineTimestamp = 0x6B171509;
 inline constexpr std::uint32_t EngineImageSize = 0xA0A000;
 // Initialized from steam.inf at runtime; the file image contains -1 here.
-inline constexpr std::uint32_t BuildNumber = 0x6B2D1C;
+inline constexpr std::uint32_t BuildNumber = 0x6B2D18; // was 0x6B2D1C until the 2026-12-07 update
 // engine2 CNetworkGameClient; cl_net_printsummary labels +0x29E as engine
 // loopback. RTTI's zero-offset complete-object vtable is 0x5D0760. Read only.
 inline constexpr std::uint32_t NetworkClient = 0x9AFB70;
