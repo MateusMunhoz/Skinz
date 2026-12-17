@@ -31,7 +31,7 @@ inline constexpr std::uint32_t BuildNumber = 0x6B2D18; // was 0x6B2D1C until the
 // engine2 CNetworkGameClient; cl_net_printsummary labels +0x29E as engine
 // loopback. RTTI's zero-offset complete-object vtable is 0x5D0760. Read only.
 inline constexpr std::uint32_t NetworkClient = 0x9AFB70;
-inline constexpr std::uint32_t NetworkClientVtable = 0x5D0770;
+inline constexpr std::uint32_t NetworkClientVtable = 0x5D0748; // 0x5D0770 until 1.42.0.2 (RTTI .?AVCNetworkGameClient@@, read live)
 inline constexpr std::uint32_t SignOnState = 0x230;
 inline constexpr std::uint32_t EngineLoopback = 0x29E;
 inline constexpr std::uint32_t LoopbackBranch = 0x6D417;

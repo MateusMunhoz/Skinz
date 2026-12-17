@@ -12,6 +12,7 @@
 // 0xD966C) e +0xF30 perto de 0x270x (475 referencias e o padrao de escrita de dwEntityList).
 // Em 14201 (2026-11-23) a .data deslocou +0x7000 por igual (ResourceSystem, HUD, TLS, construtor
 // estatico 0xD966C e dwEntityList com as mesmas 475 referencias).
+// Em 1.42.0.2 (2026-12-17) dwLocalPlayerPawn ficou igual (lido no jogo: C_CSPlayerPawn) e dwEntityList foi -0x20.
 // Uma nova build exige conferir novamente os offsets.
 namespace Offsets {
 
@@ -23,7 +24,7 @@ namespace client_dll {
 
 // Relativos ao endereco base de client.dll (RVA), nao enderecos absolutos.
 inline constexpr std::ptrdiff_t dwLocalPlayerPawn = 0x255EAB8;
-inline constexpr std::ptrdiff_t dwEntityList = 0x27145B0;
+inline constexpr std::ptrdiff_t dwEntityList = 0x2714590; // 0x27145B0 until 1.42.0.2 (2026-12-17); checked live: CCSPlayerController at index 1
 
 } // namespace client_dll
 } // namespace Globals
