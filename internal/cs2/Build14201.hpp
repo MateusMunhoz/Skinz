@@ -14,14 +14,17 @@
 // +0xF30 near 0x270x; engine2 .text +0x70 near 0x6Dx, .data unchanged; schema unchanged.
 // Previously (1.41.9.8 -> 1.41.9.9): client.dll code shifted (+0x50 near 0x113xxxx-0x119xxxx,
 // +0x60 near 0x14Exxxx, interface vtable +0x10); .data, RTTI, schema and engine2 unchanged.
+// 2026-12-17 update (patch 1.42.0.2, client 0x6B208D87 / engine2 0x6B21B701, image sizes, RTTI, vtable
+// and schema offsets unchanged): client.dll .text +0x30 near 0xB67, +0x50 near 0xE81-0xEAC, +0x1370
+// from about 0x10C0000 up; engine2 loopback branch -0x50. Prologues re-read from the new image.
 // 2026-12-15: engine2 BuildNumber global moved -4 (0x6B2D1C -> 0x6B2D18; read as 14201 in the running game).
 // In-game operation of this revision remains unverified.
 // Updating these values requires rechecking the ABI, not just the build number.
 namespace cs2::build14201 {
-inline constexpr std::uint32_t Revision = 14201;
-inline constexpr std::uint32_t ClientTimestamp = 0x6B171503;
+inline constexpr std::uint32_t Revision = 14202; // steam.inf patch 1.42.0.2; read as 14202 from the running game
+inline constexpr std::uint32_t ClientTimestamp = 0x6B208D87;
 inline constexpr std::uint32_t ClientImageSize = 0x2996000;
-inline constexpr std::uint32_t EngineTimestamp = 0x6B171509;
+inline constexpr std::uint32_t EngineTimestamp = 0x6B21B701;
 inline constexpr std::uint32_t EngineImageSize = 0xA0A000;
 // Initialized from steam.inf at runtime; the file image contains -1 here.
 inline constexpr std::uint32_t BuildNumber = 0x6B2D18; // was 0x6B2D1C until the 2026-12-07 update
@@ -31,12 +34,12 @@ inline constexpr std::uint32_t NetworkClient = 0x9AFB70;
 inline constexpr std::uint32_t NetworkClientVtable = 0x5D0770;
 inline constexpr std::uint32_t SignOnState = 0x230;
 inline constexpr std::uint32_t EngineLoopback = 0x29E;
-inline constexpr std::uint32_t LoopbackBranch = 0x6D467;
+inline constexpr std::uint32_t LoopbackBranch = 0x6D417;
 inline constexpr std::array<unsigned char, 20> LoopbackBranchBytes{
     0x38,0x9E,0x9E,0x02,0x00,0x00,0x74,0x17,0xFF,0x15,
-    0x1B,0x25,0x4A,0x00,0x84,0xC0,0x0F,0x84,0x4F,0x01};
+    0x6B,0x25,0x4A,0x00,0x84,0xC0,0x0F,0x84,0x4F,0x01};
 inline constexpr std::uint32_t ClientVtable = 0x1C62980;
-inline constexpr std::uint32_t FrameStageNotify = 0xB67EA0;
+inline constexpr std::uint32_t FrameStageNotify = 0xB67ED0;
 inline constexpr unsigned FrameStageSlot = 36;
 // Consecutive executable entries ending at the next RTTI locator (static PE).
 inline constexpr unsigned ClientVtableSlots = 212;
@@ -73,10 +76,10 @@ inline constexpr std::uint32_t PawnTeam = 0x3E7;                    // C_BaseEnt
 inline constexpr std::uint16_t TeamKeyT = 0x4000;
 // Native item initialization imports fallbacks into the attribute list. The
 // regeneration callback was traced from the regenerate_weapon_skins command.
-inline constexpr std::uint32_t InitializeAttributes = 0x1141710;
+inline constexpr std::uint32_t InitializeAttributes = 0x1142A80;
 // Traced from InitializeAttributes: RCX=item, RDX=attribute name, XMM2=float.
 // Explicit zero seed/wear must use this API; InitializeAttributes skips zeros.
-inline constexpr std::uint32_t SetAttributeByName = 0x11A31F0;
+inline constexpr std::uint32_t SetAttributeByName = 0x11A4560;
 inline constexpr std::array<unsigned char, 20> SetAttributePrologue{
     0x40,0x53,0x48,0x83,0xEC,0x20,0x48,0x8B,0xD9,0x48,
     0x81,0xC1,0x08,0x02,0x00,0x00,0xE8,0x1B,0xFC,0xFF};
@@ -108,11 +111,11 @@ inline constexpr std::array<unsigned char, 20> SetBodygroupPrologue{
 //   COL 0x1F2CD70; primary COL 0x1F2CC50; the constructor builds it there).
 // - Rows: count +0x50, array +0x58, stride 72, weapon handle +0x38 (the panel's
 //   own pruning loop). ClearHudWeapon(panel, row, 0) is what that loop calls.
-inline constexpr std::uint32_t FindHudElement = 0xE811A0;
+inline constexpr std::uint32_t FindHudElement = 0xE811F0;
 inline constexpr std::array<unsigned char, 20> FindHudElementPrologue{
-    0x40,0x53,0x48,0x83,0xEC,0x20,0x48,0x8B,0x05,0x1B,
-    0xE5,0x74,0x01,0x48,0x8B,0xD9,0x48,0x85,0xC0,0x74};
-inline constexpr std::uint32_t ClearHudWeapon = 0xEAC740;
+    0x40,0x53,0x48,0x83,0xEC,0x20,0x48,0x8B,0x05,0xCB,
+    0xE4,0x74,0x01,0x48,0x8B,0xD9,0x48,0x85,0xC0,0x74};
+inline constexpr std::uint32_t ClearHudWeapon = 0xEAC790;
 inline constexpr std::array<unsigned char, 20> ClearHudWeaponPrologue{
     0x4C,0x8B,0xDC,0x55,0x57,0x48,0x83,0xEC,0x48,0x48,
     0x63,0x41,0x68,0x48,0x8B,0xF9,0x48,0x63,0xEA,0x49};
@@ -154,7 +157,7 @@ inline constexpr std::array<unsigned char, 6> FindKeychainModulePrologue{0x40,0x
 // returns the slot index, entries are 0x10 bytes (array pointer at +0x1330 when the flag
 // word at +0x132C & 0x7FFFFFFF), copy handle at entry+0xC. The game clears a stale slot
 // with UTIL_Remove (RemoveEntity) and handle 0xFFFFFFFF; the next frame clones it again.
-inline constexpr std::uint32_t FindOrAddAttachment = 0x10C6A80;
+inline constexpr std::uint32_t FindOrAddAttachment = 0x10C7DF0;
 inline constexpr std::array<unsigned char, 16> FindOrAddAttachmentPrologue{
     0x48,0x89,0x5C,0x24,0x18,0x57,0x41,0x56,0x41,0x57,0x48,0x83,0xEC,0x20,0x49,0x8B};
 inline constexpr std::uint32_t RemoveEntity = 0xA1B0C0;
@@ -170,10 +173,10 @@ inline constexpr std::uint32_t ModelKeyLookup = 0x952BA0;
 inline constexpr std::array<unsigned char, 20> ModelKeyLookupPrologue{
     0x48,0x89,0x5C,0x24,0x08,0x57,0x48,0x83,0xEC,0x20,
     0x48,0x8B,0x89,0x30,0x03,0x00,0x00,0x41,0x8B,0xD8};
-inline constexpr std::uint32_t KillEaterLookup = 0x11899D0;
+inline constexpr std::uint32_t KillEaterLookup = 0x118AD40;
 inline constexpr std::array<unsigned char, 20> KillEaterLookupPrologue{
     0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,
-    0x57,0x48,0x83,0xEC,0x40,0x44,0x8B,0x05,0xF2,0xEB};
+    0x57,0x48,0x83,0xEC,0x40,0x44,0x8B,0x05,0x62,0xD8};
 inline constexpr std::uint32_t StatTrakModelKey = 0xC8D7255E; // MurmurHash2("stattrak", 0x31415926)
 // UpdateKeychainModule's first check: ModelKeyLookup(weapon, out, KeychainModelKey) must be
 // non-zero, or it only removes an existing module.
@@ -263,8 +266,8 @@ inline constexpr std::array<unsigned char, 20> StickerLegacyTestPrologue{
     0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,
     0x57,0x48,0x83,0xEC,0x30,0x48,0x8B,0xD9,0x48,0x85};
 inline constexpr std::uint32_t StickerWeaponCheck = 0x21C320;
-inline constexpr std::uint32_t ItemSchema = 0x1190980;
-inline constexpr std::uint32_t FindStickerKit = 0x1139A20;
+inline constexpr std::uint32_t ItemSchema = 0x1191CF0;
+inline constexpr std::uint32_t FindStickerKit = 0x113AD90;
 inline constexpr std::array<unsigned char, 20> BuildStickersPrologue{
     0x48,0x85,0xC9,0x0F,0x84,0x8F,0x08,0x00,0x00,0x55,
     0x56,0x57,0x41,0x56,0x41,0x57,0x48,0x8D,0xAC,0x24};
@@ -276,7 +279,7 @@ inline constexpr std::uint32_t RefreshWeapon = 0x81FA40;
 // before rebuilding. Limit that operation to the changed local weapon; its
 // RefreshWeapon callback also updates the bound first-person model.
 inline constexpr std::uint32_t MaterialComponent = 0x610;
-inline constexpr std::uint32_t InvalidateMaterials = 0x14E90E0;
+inline constexpr std::uint32_t InvalidateMaterials = 0x14EA450;
 inline constexpr std::array<unsigned char, 20> InvalidateMaterialsPrologue{
     0x48,0x89,0x5C,0x24,0x10,0x48,0x89,0x6C,0x24,0x18,
     0x48,0x89,0x74,0x24,0x20,0x57,0x41,0x56,0x41,0x57};
@@ -293,6 +296,6 @@ inline constexpr std::array<unsigned char, 20> AttributePrologue{
     0x48,0x89,0x5C,0x24,0x10,0x48,0x89,0x6C,0x24,0x18,
     0x48,0x89,0x74,0x24,0x20,0x57,0x48,0x83,0xEC,0x30};
 inline constexpr std::array<unsigned char, 20> RegeneratePrologue{
-    0x48,0x83,0xEC,0x78,0xE8,0x87,0xDA,0xCA,0x00,0x48,
+    0x48,0x83,0xEC,0x78,0xE8,0xF7,0xED,0xCA,0x00,0x48,
     0x85,0xC0,0x0F,0x84,0x3A,0x01,0x00,0x00,0x48,0x8B};
 } // namespace cs2::build14201

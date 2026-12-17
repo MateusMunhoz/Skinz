@@ -51,7 +51,7 @@ int wmain(int argc, wchar_t** argv) {
         if (argc == 3 && wcscmp(argv[1], L"--check") == 0) {
             const auto bin = std::filesystem::absolute(argv[2]).parent_path();
             cs2::CheckGameFiles(bin.parent_path().parent_path() / L"csgo/bin/win64/client.dll", bin / L"engine2.dll");
-            std::cout << "CS2 1.42.0.1 file bindings match (build " << cs2::build14201::Revision
+            std::cout << "CS2 1.42.0.2 file bindings match (build " << cs2::build14201::Revision
                       << "). Runtime loading and online compatibility are not verified by this check.\n";
             return 0;
         }

@@ -20,7 +20,7 @@ no menu, coloque-o ao lado da DLL antes de iniciar. Os itens pertencem apenas
 
 ## Compilar
 
-Binding atual: CS2 **1.42.0.1 / revisao 14201**, reconferido estaticamente em
+Binding atual: CS2 **1.42.0.2 / revisao 14202**, reconferido estaticamente em
 2026-11-23. Release local e remota compiladas, dez grupos CTest aprovados em cada build
 e checagem dos arquivos instalados aprovada. A DLL carregou no jogo e o menu
 alternou por Insert. Depois de remover --insecure das opcoes Steam, a busca
@@ -121,7 +121,7 @@ verificacao antes de iniciar o jogo. Consulte os mesmos arquivos sem abrir o CS2
 Uma checagem aprovada comprova somente correspondencia dos bindings estaticos;
 nao atesta carregamento em runtime, renderizacao, operacao online ou compatibilidade VAC.
 
-A inicialização exige cs2.exe e os binários específicos 1.42.0.1, revisao 14201.
+A inicialização exige cs2.exe e os binários específicos 1.42.0.2, revisao 14202.
 Atualizações do jogo podem invalidar o binding. O projeto destina-se somente a
 mapas locais na configuracao padrao. Antes de cada atualização cosmética, o binding exige o cliente de
 rede verificado e sign-on completo; a build padrao tambem exige engine loopback.

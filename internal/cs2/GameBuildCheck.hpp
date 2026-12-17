@@ -87,7 +87,7 @@ inline void CheckGameFiles(const std::filesystem::path& clientPath, const std::f
         return image.Headers().FileHeader.TimeDateStamp == timestamp && image.Headers().OptionalHeader.SizeOfImage == size;
     };
     if (!headerMatches(client, ClientTimestamp, ClientImageSize) || !headerMatches(engine, EngineTimestamp, EngineImageSize))
-        throw std::runtime_error("Game version mismatch: this build requires the verified CS2 1.42.0.1 binaries");
+        throw std::runtime_error("Game version mismatch: this build requires the verified CS2 1.42.0.2 binaries");
     client.Expect(FrameStageNotify, FramePrologue, "FrameStageNotify");
     client.Expect(InitializeAttributes, AttributePrologue, "InitializeAttributes");
     client.Expect(SetAttributeByName, SetAttributePrologue, "SetAttributeByName");
