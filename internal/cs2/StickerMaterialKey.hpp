@@ -12,6 +12,8 @@ namespace cs2 {
 // reuse it (seen in game: swapping Titan for Crown kept Titan, wear 0.151 showed Crown,
 // back at 0.150 Titan returned).
 // Custom placement (offsets/rotation) is part of the sticker set here, for the same reason.
+// Per-sticker wear (scrape) and the menu's "Atualizar material" revision count as part of the
+// set too: either one forces a fresh material.
 // Each distinct sticker set therefore gets its own wear key: the first one seen for a
 // weapon/paint/seed/wear keeps the exact wear, the next ones are offset by whole
 // thousandths (+1, -1, +2, -2, ...) so the "%.3f" key differs. The assignment lasts for the
@@ -29,7 +31,8 @@ public:
             const auto& entry = entries_[i];
             if (entry.definition != definition || entry.paintKit != profile.paintKit ||
                 entry.seed != profile.seed || entry.base != base) continue;
-            if (entry.stickers == profile.stickers && entry.placements == profile.placements)
+            if (entry.stickers == profile.stickers && entry.placements == profile.placements &&
+                entry.stickerWear == profile.stickerWear && entry.revision == profile.materialRevision)
                 return profile.wear + entry.offset * Step;
             ++used;
         }
@@ -41,7 +44,8 @@ public:
             if (wear < 0.0f || wear > 1.0f) { if (n > 4000) break; continue; }
             if (assigned++ == used) { offset = candidate; break; }
         }
-        entries_[count_++] = {definition, profile.paintKit, profile.seed, base, profile.stickers, profile.placements, offset};
+        entries_[count_++] = {definition, profile.paintKit, profile.seed, base, profile.stickers, profile.placements,
+                              profile.stickerWear, profile.materialRevision, offset};
         return profile.wear + offset * Step;
     }
     void Clear() noexcept { count_ = 0; }
@@ -52,6 +56,8 @@ private:
         int paintKit = 0, seed = 0, base = 0;
         std::array<std::uint32_t, instrumentation::ItemProfile::StickerSlots> stickers{};
         std::array<instrumentation::StickerPlacement, instrumentation::ItemProfile::StickerSlots> placements{};
+        std::array<float, instrumentation::ItemProfile::StickerSlots> stickerWear{};
+        std::uint32_t revision = 0;
         int offset = 0;
     };
     std::array<Entry, Capacity> entries_{};

@@ -54,6 +54,9 @@ public:
     // World skeleton plus HUD skeletons linked to this exact weapon handle.
     std::size_t AppearanceNodes(instrumentation::Address weapon,
                                std::array<instrumentation::Address, 8>& nodes) const noexcept;
+    // The HUD skeleton walk is cached for the current engine phase; call this after anything
+    // that may rebuild a weapon's HUD model (a refresh, a knife model swap) before asking again.
+    void InvalidateNodeCache() const noexcept { hudSerial_ = ~0ull; }
     // Under the update guard: valid entities of an RTTI class (decorated name), handles in
     // `handles`, addresses in `entities`; returns how many were found (at most `capacity`).
     // Walks every identity chunk, so callers cache the handles and re-scan rarely.
@@ -71,6 +74,12 @@ private:
     struct Entity { instrumentation::Address address = 0, identity = 0; };
     bool Resolve(instrumentation::WeaponHandle handle, Entity& result) const noexcept;
     bool IsA(instrumentation::Address entity, const char* decoratedName) const noexcept;
+    instrumentation::Address DemoPawnUncached() const noexcept;
+    void CollectHudNodes() const noexcept;
+    struct HudNode { instrumentation::Address node = 0; instrumentation::WeaponHandle linked = 0; };
+    mutable std::array<HudNode, 64> hudNodes_{};
+    mutable unsigned hudCount_ = 0;
+    mutable std::uint64_t hudSerial_ = ~0ull;
     // The pawn's controller is the local controller and its player pawn is this one.
     bool IsOwnPawn(instrumentation::Address pawn) const noexcept;
     bool NetworkSession(bool requireLoopback) const noexcept;
@@ -89,6 +98,17 @@ private:
     struct CachedType { instrumentation::Address vtable = 0; const char* name = nullptr; };
     mutable std::array<CachedType, 128> typeCache_{};
     mutable unsigned nextType_ = 0;
+    // "Not that class" answers (vtable + the caller's string literal): without them every
+    // entity of another class repeated the whole RTTI hierarchy walk on each scan.
+    mutable std::array<CachedType, 128> missCache_{};
+    mutable unsigned nextMiss_ = 0;
+    // DemoPawn walks 64 controllers and is asked ~25 times per scan; the answer cannot change
+    // inside one engine phase, so it is kept per phase (phaseSerial_ bumps on every phase).
+    mutable std::uint64_t phaseSerial_ = 0, demoSerial_ = ~0ull;
+    mutable instrumentation::Address demoPawn_ = 0;
+    // TryBeginUpdate: phase and local pawn for which the guard conditions were last verified.
+    std::uint64_t validSerial_ = ~0ull;
+    instrumentation::Address validPawn_ = 0;
 };
 
 } // namespace cs2

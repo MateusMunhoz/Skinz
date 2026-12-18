@@ -35,7 +35,10 @@ inline bool NormalizeEquipment(unsigned slot, instrumentation::ItemProfile& prof
     if (!SupportsStickerPlacement(slot)) profile.placements = {};
     for (std::size_t sticker = 0; sticker < profile.stickers.size(); ++sticker)
         if (!profile.stickers[sticker]) profile.placements[sticker] = {};
-    if (!SupportsKeychain(slot) || (profile.keychain.id && !cs2::FindKeychain(profile.keychain.id))) profile.keychain = {};
+    for (std::size_t sticker = 0; sticker < profile.stickerWear.size(); ++sticker) {
+        auto& scrape = profile.stickerWear[sticker];
+        scrape = profile.stickers[sticker] && std::isfinite(scrape) ? std::clamp(scrape, 0.0f, 1.0f) : 0.0f;
+    }    if (!SupportsKeychain(slot) || (profile.keychain.id && !cs2::FindKeychain(profile.keychain.id))) profile.keychain = {};
     if (!profile.keychain.id) profile.keychain = {};
     if (slot == GloveSlot) {
         const auto* skin = cs2::FindGloveSkin(profile.knifeDefinition, profile.paintKit);

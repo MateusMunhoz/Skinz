@@ -19,12 +19,15 @@ public:
         // Adesivos nao tem campo de fallback: entram na chave para forcar a reconstrucao.
         std::array<std::uint32_t, instrumentation::ItemProfile::StickerSlots> stickers{};
         std::array<instrumentation::StickerPlacement, instrumentation::ItemProfile::StickerSlots> placements{};
+        std::array<float, instrumentation::ItemProfile::StickerSlots> stickerWear{};
+        std::uint32_t materialRevision = 0; // "Atualizar material": chave nova = reconstrucao nova
         // O chaveiro e uma entidade propria (C_KeychainModule), sem campo de fallback.
         instrumentation::KeychainSettings keychain{};
         bool operator==(const Key& other) const noexcept {
             return weapon == other.weapon && handle == other.handle && values == other.values &&
                 nodes == other.nodes && nodeHandles == other.nodeHandles && stickers == other.stickers &&
-                placements == other.placements && keychain == other.keychain;
+                placements == other.placements && stickerWear == other.stickerWear &&
+                materialRevision == other.materialRevision && keychain == other.keychain;
         }
     };
     enum class Decision { Ready, Deferred, Synchronized };

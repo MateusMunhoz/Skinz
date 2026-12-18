@@ -12,10 +12,18 @@
 
 namespace instrumentation {
 namespace {
+// Paginas ja validadas (residentes e com protecao legivel/gravavel) durante a varredura em
+// curso: os mesmos poucos milhares de bytes (lista de entidades, armas, client.dll) sao lidos
+// centenas de vezes por varredura, e cada validacao e uma chamada de sistema
+// (QueryWorkingSetEx). So vale dentro de uma varredura (BeginScan..EndScan) e so guarda
+// sucessos; a copia continua sob SEH, que cobre uma pagina liberada no meio do caminho.
+struct PageHit { Address page = 0; bool writable = false; };
+constexpr std::size_t PageHitSlots = 128;
 struct PageCache {
     bool active = false;
     unsigned used = 0, last = 0, next = 0;
     std::array<MEMORY_BASIC_INFORMATION, 64> regions{};
+    std::array<PageHit, PageHitSlots> hits{};
     std::uint64_t queries = 0;
 };
 thread_local PageCache pageCache;
@@ -91,8 +99,9 @@ bool ResidentPagesAllow(Address first, Address last, bool write, Address& slowPa
 }
 void WindowsProcessMemory::BeginScan() noexcept {
     pageCache.active = true; pageCache.used = 0; pageCache.last = 0; pageCache.next = 0; pageCache.queries = 0;
+    pageCache.hits.fill({});
 }
-void WindowsProcessMemory::EndScan() noexcept { pageCache.active = false; pageCache.used = 0; }
+void WindowsProcessMemory::EndScan() noexcept { pageCache.active = false; pageCache.used = 0; pageCache.hits.fill({}); }
 std::uint64_t WindowsProcessMemory::PageQueries() noexcept { return pageCache.queries; }
 
 // VirtualQuery informa protecao/mapeamento; nao comprova identidade ou vida
@@ -103,8 +112,28 @@ bool WindowsProcessMemory::CheckPages(Address address, std::size_t bytes, bool w
     if (!address || !bytes || bytes - 1 > std::numeric_limits<Address>::max() - address)
         return false;
     const Address first = address & ~(PageSize - 1), last = (address + bytes - 1) & ~(PageSize - 1);
+    // Intervalos longos nao entram no cache (a busca seria mais cara que a consulta).
+    const bool cacheable = pageCache.active && (last - first) / PageSize < PageHitSlots;
+    if (cacheable) {
+        bool all = true;
+        for (Address page = first;; page += PageSize) {
+            const auto& hit = pageCache.hits[(page / PageSize) % PageHitSlots];
+            if (hit.page != page || (write && !hit.writable)) { all = false; break; }
+            if (page == last) break;
+        }
+        if (all) return true;
+    }
+    const auto remember = [&]() noexcept {
+        if (!cacheable) return;
+        for (Address page = first;; page += PageSize) {
+            auto& hit = pageCache.hits[(page / PageSize) % PageHitSlots];
+            hit.writable = (hit.page == page && hit.writable) || write;
+            hit.page = page;
+            if (page == last) break;
+        }
+    };
     Address slowPage = first;
-    if (ResidentPagesAllow(first, last, write, slowPage)) return true;
+    if (ResidentPagesAllow(first, last, write, slowPage)) { remember(); return true; }
     // Paginas anteriores a slowPage ja foram aceitas; valida o restante pelo caminho completo.
     auto cursor = slowPage > address ? slowPage : address;
     auto remaining = bytes - (cursor - address);
@@ -118,7 +147,7 @@ bool WindowsProcessMemory::CheckPages(Address address, std::size_t bytes, bool w
         const auto available = info.RegionSize - (cursor - region);
         const auto step = remaining < available ? remaining : available;
         remaining -= step;
-        if (!remaining) return true;
+        if (!remaining) { remember(); return true; }
         if (step > std::numeric_limits<Address>::max() - cursor) return false;
         cursor += step;
     }

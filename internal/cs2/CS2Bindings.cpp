@@ -146,6 +146,7 @@ void CS2Bindings::AfterFrameStage(int stage, UpdateCallback callback, void* cont
     if (frameThread_.load() != thread) return;
     phaseBinding = this;
     guardHeld = false;
+    ++phaseSerial_;
     phaseCount_.fetch_add(1);
     callback(context);
     guardHeld = false;
@@ -158,6 +159,7 @@ void CS2Bindings::AfterRenderStart(UpdateCallback callback,void* context) noexce
     frameThread_.compare_exchange_strong(expected,thread);
     if (frameThread_.load()!=thread) return;
     phaseBinding=this;guardHeld=false;
+    ++phaseSerial_;
     callback(context);
     guardHeld=false;phaseBinding=nullptr;
 }
@@ -188,12 +190,18 @@ bool CS2Bindings::IsSessionAllowed() const noexcept {
 }
 
 bool CS2Bindings::TryBeginUpdate() noexcept {
-    if (phaseBinding != this || guardHeld || ObservedBuild() != build14201::Revision || !IsSessionAllowed()) return false;
+    if (phaseBinding != this || guardHeld) return false;
+    // Build, session and pawn ownership were just validated earlier in this same engine
+    // phase (several sub-updates each open the guard): one read of the local pawn pointer
+    // is enough to know nothing changed. Only successes are remembered.
     Address pawn = 0;
-    const bool own = Read(client_, Offsets::Globals::client_dll::dwLocalPlayerPawn, pawn) &&
-        IsA(pawn, ".?AVC_CSPlayerPawn@@") && IsOwnPawn(pawn);
+    const bool havePawn = Read(client_, Offsets::Globals::client_dll::dwLocalPlayerPawn, pawn);
+    if (havePawn && pawn && validSerial_ == phaseSerial_ && validPawn_ == pawn) { guardHeld = true; return true; }
+    if (ObservedBuild() != build14201::Revision || !IsSessionAllowed()) return false;
+    const bool own = havePawn && IsA(pawn, ".?AVC_CSPlayerPawn@@") && IsOwnPawn(pawn);
     if (!own && !DemoPawn()) return false;
     guardHeld = true;
+    validSerial_ = phaseSerial_; validPawn_ = pawn;
     return true;
 }
 
@@ -201,6 +209,14 @@ bool CS2Bindings::TryBeginUpdate() noexcept {
 // local controller carries your own SteamID, so this returns 0, also while you are dead and spectating.
 Address CS2Bindings::DemoPawn() const noexcept {
     if (!demoSteamId_) return 0;
+    if (phaseBinding != this) return DemoPawnUncached(); // fora de uma fase: sem cache
+    if (demoSerial_ == phaseSerial_) return demoPawn_;
+    demoPawn_ = DemoPawnUncached();
+    demoSerial_ = phaseSerial_;
+    return demoPawn_;
+}
+
+Address CS2Bindings::DemoPawnUncached() const noexcept {
     bool observer = false;
     Address subject = 0;
     std::uint32_t subjectHandle = 0;
@@ -351,7 +367,7 @@ ResolvedWeapon CS2Bindings::ResolveWeapon(WeaponHandle handle) noexcept {
 
 std::size_t CS2Bindings::AppearanceNodes(Address weapon, std::array<Address, 8>& nodes) const noexcept {
     if (phaseBinding != this || !guardHeld) return 0;
-    Address identity = 0, worldNode = 0, owner = 0, pawn = 0, armsNode = 0;
+    Address identity = 0, worldNode = 0, owner = 0;
     WeaponHandle handle = 0;
     if (!Read(weapon, build14201::InstanceIdentity, identity) ||
         !Read(identity, build14201::IdentityHandle, handle) ||
@@ -359,14 +375,26 @@ std::size_t CS2Bindings::AppearanceNodes(Address weapon, std::array<Address, 8>&
         !IsA(worldNode, ".?AVCSkeletonInstance@@")) return 0;
     nodes[0] = worldNode;
     std::size_t count = 1;
-    // Adapted from SkinChangerCS2::get_hud_weapon (MIT), with full serial,
-    // class/back-reference checks and bounded traversal. See third-party notice.
+    // The arms tree walk is the same for every weapon (only the final "linked to this weapon"
+    // test differs), so it runs once per engine phase and each weapon filters the result.
+    if (hudSerial_ != phaseSerial_) { CollectHudNodes(); hudSerial_ = phaseSerial_; }
+    for (unsigned i = 0; i < hudCount_ && count < nodes.size(); ++i)
+        if (hudNodes_[i].linked == handle) nodes[count++] = hudNodes_[i].node;
+    return count;
+}
+
+// Adapted from SkinChangerCS2::get_hud_weapon (MIT), with full serial,
+// class/back-reference checks and bounded traversal. See third-party notice.
+// Fills hudNodes_ with every valid HUD weapon skeleton and the weapon handle it is linked to.
+void CS2Bindings::CollectHudNodes() const noexcept {
+    hudCount_ = 0;
+    Address owner = 0, pawn = 0, armsNode = 0;
     WeaponHandle armsHandle = 0;
     Entity arms;
     if (!Read(client_, Offsets::Globals::client_dll::dwLocalPlayerPawn, pawn) ||
         !Read(pawn, build14201::HudModelArms, armsHandle) || !Resolve(armsHandle, arms) ||
         !IsA(arms.address, ".?AVC_CS2HudModelArms@@") || !Read(arms.address, 0x330, armsNode) ||
-        !Read(armsNode, 0x30, owner) || owner != arms.address) return count;
+        !Read(armsNode, 0x30, owner) || owner != arms.address) return;
     std::array<Address, 64> pending{}, visited{};
     unsigned pendingCount = 0, visitedCount = 0;
     Address first = 0;
@@ -389,11 +417,10 @@ std::size_t CS2Bindings::AppearanceNodes(Address weapon, std::array<Address, 8>&
             !Read(modelIdentity, build14201::IdentityHandle, modelHandle) ||
             !Resolve(modelHandle, resolved) || resolved.address != model ||
             !IsA(model, ".?AVC_CS2HudModelWeapon@@") ||
-            !Read(model, build14201::OwnerHandle, linkedWeapon) || linkedWeapon != handle ||
+            !Read(model, build14201::OwnerHandle, linkedWeapon) ||
             !IsA(node, ".?AVCSkeletonInstance@@")) continue;
-        if (count < nodes.size()) nodes[count++] = node;
+        if (hudCount_ < hudNodes_.size()) hudNodes_[hudCount_++] = {node, linkedWeapon};
     }
-    return count;
 }
 
 // MSVC x64 RTTI: validate the primary vtable's complete-object locator and its
@@ -438,6 +465,8 @@ bool CS2Bindings::IsA(Address entity, const char* decoratedName) const noexcept 
         !InClient(client_, vtable - sizeof(Address), sizeof(Address))) return false;
     for (const auto& cached : typeCache_)
         if (cached.vtable == vtable && cached.name && std::strcmp(cached.name, decoratedName) == 0) return true;
+    for (const auto& missed : missCache_)
+        if (missed.vtable == vtable && missed.name == decoratedName) return false;
     if (!Read(vtable - sizeof(Address), 0, locator) || !InClient(client_, locator, sizeof(col)) ||
         !Read(locator, 0, col) || col[0] != 1 || col[1] != 0 ||
         col[5] != locator - client_ ||
@@ -457,6 +486,8 @@ bool CS2Bindings::IsA(Address entity, const char* decoratedName) const noexcept 
             return true;
         }
     }
+    // A complete walk with no match is definitive for this vtable (client.dll is pinned).
+    missCache_[nextMiss_++ % missCache_.size()] = {vtable, decoratedName};
     return false;
 }
 } // namespace cs2

@@ -22,14 +22,16 @@ namespace ui {
 namespace {
 using namespace Gdiplus;
 
-// Grafite neutro, como aco escovado; selecao e controles em branco-osso. Cor so onde o
+// "Neon Noturno": tinta azul-violeta, texto branco-quente e um acento ciano. Cor de significado so onde o
 // jogo ja da significado a ela: raridade da skin, equipe (CT/T), StatTrak e "aplicado".
 namespace Palette {
-constexpr unsigned Window = 0x15171a, Panel = 0x1b1e21, Rail = 0x111315, Inset = 0x0d0f11;
-constexpr unsigned Plate = 0x1e2125, Raised = 0x2b3035, Hover = 0x24282c, Key = 0x30353b, Scroll = 0x34393f;
-constexpr unsigned Border = 0x272b30, BorderStrong = 0x3a4046, DotIdle = 0x5c6268, Faint = 0x6e7378;
-constexpr unsigned Text = 0xecebe7, Muted = 0xa4a8ab;
-constexpr unsigned Accent = 0xecebe7, AccentHover = 0xffffff, OnAccent = 0x15171a, Good = 0x6fcf8f;
+constexpr unsigned Window = 0x12131a, Panel = 0x181a23, Rail = 0x0e0f15, Inset = 0x0a0b10;
+constexpr unsigned Plate = 0x1d2029, Raised = 0x2a2e3b, Hover = 0x222532, Key = 0x30354a, Scroll = 0x363b4d;
+constexpr unsigned Border = 0x242735, BorderStrong = 0x3b4054, DotIdle = 0x5e6479, Faint = 0x8389a0;
+constexpr unsigned Text = 0xf1efe8, Muted = 0xaeb3c6;
+// Acento unico: ciano-neon. Violet so aparece em gradientes/detalhes. AccentDim = fundo de item ativo.
+constexpr unsigned Accent = 0x2de2d0, AccentHover = 0x7ff0e4, OnAccent = 0x07201d, AccentDim = 0x103233, Violet = 0x8f5bff;
+constexpr unsigned Good = 0x9be36b;
 constexpr unsigned StatTrak = 0xcf6a32; // laranja do contador StatTrak no jogo
 constexpr unsigned None = 0xff000000; // "sem preenchimento" / "sem borda"
 }
@@ -49,6 +51,7 @@ constexpr float SeedLabelY = 354, SeedY = 374, SeedH = 32;
 constexpr float StatY = 418;
 constexpr float StickerLabelY = 462, StickerY = 482, StickerTile = 52;
 constexpr float PlacementY = 546, PlacementH = 30, ReadoutY = 582;
+constexpr float ScrapeLabelY = 604, ScrapeY = 626; // raspado do adesivo aberto (slider 0-100%)
 constexpr float RemoveY = 648;
 }
 
@@ -66,7 +69,8 @@ const RectF Bounds[Count] = {
 }
 enum class Hit { None, Close, RailItem, Search, Skin, Condition, Slider, SeedMinus, SeedPlus, SeedField, SeedRandom,
                  Remove, ScrollThumb, RailThumb, StatToggle, StatField, StickerSlot, StickerClear, Sticker, StickerBack,
-                 Team, StickerMove, SkyOpen, Sky, SkyBack, PresetOpen, PresetBack, PresetFilter, PresetName, PresetSave, PresetSelect, PresetLoad, PresetDelete, KeychainOpen, KeychainClear, Keychain, KeychainBack, KeychainMove };
+                 Team, StickerMove, SkyOpen, Sky, SkyBack, PresetOpen, PresetBack, PresetFilter, PresetName, PresetSave, PresetSelect, PresetLoad, PresetDelete, KeychainOpen, KeychainClear, Keychain, KeychainBack, KeychainMove,
+                 ScrapeSlider, RefreshMaterial };
 // Botoes de posicao do adesivo (argumento de Hit::StickerMove). No chaveiro (Hit::KeychainMove)
 // os mesmos botoes movem x (setas horizontais), z (verticais) e y (os dois do meio).
 enum StickerMove : int { MoveLeft, MoveRight, MoveUp, MoveDown, RotateLeft, RotateRight, MoveReset, MoveCount };
@@ -294,12 +298,19 @@ struct MenuView::Impl {
         scale = std::min({dpi / 96.0f, (work.right - work.left - 16) / Layout::W, (work.bottom - work.top - 16) / Layout::H});
         scale = std::max(scale, 0.5f);
     }
-    Bitmap* StickerImage(std::uint32_t id) { return ArtImage(id, L"stickers", id); }
+    // budgeted: na grade de escolha a decodificacao respeita o mesmo orcamento por pintura das
+    // miniaturas (rolar rapido por 12 mil adesivos travava a pintura); o que ficou para
+    // depois reaparece na pintura seguinte (loadsPending). Fora da grade carrega na hora.
+    Bitmap* StickerImage(std::uint32_t id, bool budgeted = false) { return ArtImage(id, L"stickers", id, budgeted); }
     // Arte opcional de chaveiro: thumbs/keychains/<id>.png (sem ela, o cartao mostra o nome).
-    Bitmap* KeychainImage(std::uint32_t id) { return ArtImage(0x80000000u | id, L"keychains", id); }
-    Bitmap* ArtImage(std::uint32_t key, const wchar_t* folder, std::uint32_t id) {
+    Bitmap* KeychainImage(std::uint32_t id, bool budgeted = false) { return ArtImage(0x80000000u | id, L"keychains", id, budgeted); }
+    Bitmap* ArtImage(std::uint32_t key, const wchar_t* folder, std::uint32_t id, bool budgeted) {
         if (thumbnails.empty()) return nullptr;
         if (const auto* found = stickerImages.Find(key)) return found->get();
+        if (budgeted) {
+            if (!LoadBudgetLeft()) { loadsPending = true; return nullptr; }
+            loadedThisPaint = true;
+        }
         const auto path = thumbnails + L"\\" + folder + L"\\" + std::to_wstring(id) + L".png";
         std::unique_ptr<Bitmap> image;
         if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
@@ -431,6 +442,64 @@ struct MenuView::Impl {
         }
     }
     void Dot(float x, float y, float size, unsigned color) { SolidBrush brush(Rgb(color)); g->FillEllipse(&brush, x, y, size, size); }
+    // Gradiente vertical opaco (top -> bottom). 1 brush por chamada; use poucas por pintura.
+    void GradientV(const RectF& box, unsigned top, unsigned bottom) {
+        if (box.Width <= 0 || box.Height <= 0) return;
+        LinearGradientBrush brush(box, Rgb(top), Rgb(bottom), LinearGradientModeVertical);
+        brush.SetWrapMode(WrapModeTileFlipXY);
+        g->FillRectangle(&brush, box);
+    }
+    // Gradiente horizontal opaco (left -> right).
+    void GradientH(const RectF& box, unsigned left, unsigned right) {
+        if (box.Width <= 0 || box.Height <= 0) return;
+        LinearGradientBrush brush(box, Rgb(left), Rgb(right), LinearGradientModeHorizontal);
+        brush.SetWrapMode(WrapModeTileFlipXY);
+        g->FillRectangle(&brush, box);
+    }
+    // Veu de cor com alfa vertical (alphaTop -> alphaBottom), para luz suave sobre um fundo ja pintado.
+    void FadeV(const RectF& box, unsigned color, BYTE alphaTop, BYTE alphaBottom) {
+        if (box.Width <= 0 || box.Height <= 0) return;
+        LinearGradientBrush brush(box, Rgba(color, alphaTop), Rgba(color, alphaBottom), LinearGradientModeVertical);
+        brush.SetWrapMode(WrapModeTileFlipXY);
+        g->FillRectangle(&brush, box);
+    }
+    // Linha de destaque: Accent -> Violet -> transparente, da esquerda para a direita. Use com altura 1-2.
+    void AccentLine(const RectF& box) {
+        if (box.Width <= 0 || box.Height <= 0) return;
+        LinearGradientBrush brush(box, Rgb(Palette::Accent), Rgba(Palette::Violet, 0), LinearGradientModeHorizontal);
+        const Color colors[3] = {Rgb(Palette::Accent), Rgba(Palette::Violet, 190), Rgba(Palette::Violet, 0)};
+        const REAL positions[3] = {0.0f, 0.4f, 1.0f};
+        brush.SetInterpolationColors(colors, positions, 3);
+        brush.SetWrapMode(WrapModeTileFlipXY);
+        g->FillRectangle(&brush, box);
+    }
+    // Brilho radial suave (elipse inscrita em `box`) que some nas bordas. O chamador deve garantir que
+    // `box` caiba na area que pode ser desenhada (ou aplicar clip).
+    void Glow(const RectF& box, unsigned color, BYTE alpha) {
+        GraphicsPath spot;
+        spot.AddEllipse(box);
+        PathGradientBrush light(&spot);
+        light.SetCenterColor(Rgba(color, alpha));
+        Color edge = Rgba(color, 0);
+        INT count = 1;
+        light.SetSurroundColors(&edge, &count);
+        g->FillPath(&light, &spot);
+    }
+    // Botao padrao: inativo = Inset; hover = Key; ativo = AccentDim com borda Accent.
+    void Button(const RectF& box, bool active, bool hot, float radius = 6) {
+        Round(box, radius, active ? Palette::AccentDim : hot ? Palette::Key : Palette::Inset,
+            active ? Palette::Accent : hot ? Palette::Faint : Palette::Border);
+    }
+    // Divisor vertical com gradiente (some nas pontas).
+    void DividerV(float x, float y, float height) {
+        if (height <= 0) return;
+        LinearGradientBrush brush(RectF(x, y, 1, height), Rgba(Palette::BorderStrong, 0), Rgba(Palette::BorderStrong, 0), LinearGradientModeVertical);
+        const Color colors[3] = {Rgba(Palette::BorderStrong, 0), Rgb(Palette::BorderStrong), Rgba(Palette::BorderStrong, 0)};
+        const REAL positions[3] = {0.0f, 0.5f, 1.0f};
+        brush.SetInterpolationColors(colors, positions, 3);
+        brush.SetWrapMode(WrapModeTileFlipXY);
+        g->FillRectangle(&brush, RectF(x, y, 1, height));
+    }
     float TextWidth(const std::wstring& text, Font& font) {
         RectF bounds;
         g->MeasureString(text.c_str(), -1, &font, PointF(0, 0), lineFormat.get(), &bounds);
@@ -523,35 +592,52 @@ struct MenuView::Impl {
     void DrawTitleBar() {
         using namespace Layout;
         if (!Begin(Section::Title)) return;
-        Fill({0, 0, W, TitleH}, Palette::Panel);
+        GradientV({0, 0, W, TitleH}, Mix(Palette::Panel, Palette::Violet, 0.10f), Palette::Rail);
         Fill({0, TitleH - 1, W, 1}, Palette::Border);
-        // Marca: as sete cores de raridade do jogo, da mais comum a mais rara.
+        AccentLine({0, TitleH - 2, W, 2});
+        // Marca: as sete cores de raridade do jogo, em barras crescentes (equalizador), com brilho ciano atras.
+        Glow({-2, 2, 70, 48}, Palette::Accent, 60);
         static constexpr unsigned spectrum[] = {0xb0c3d9, 0x5e98d9, 0x4b69ff, 0x8847ff, 0xd32ce6, 0xeb4b4b, 0xe4ae39};
-        for (int i = 0; i < 7; ++i) Fill({18.0f + i * 4, 19, 3, 14}, spectrum[i]);
-        auto& title = GetFont(Face::Display, 17);
-        Text(L"SkinChanger", title, Palette::Text, {54, 0, 160, TitleH});
-        Text(L"Insert mostra ou esconde", GetFont(Face::Sans, 12), Palette::Faint,
-            {54 + TextWidth(L"SkinChanger", title) + 14, 1, 200, TitleH});
+        for (int i = 0; i < 7; ++i) {
+            const float h = 8.0f + i * 2.0f;
+            Fill({18.0f + i * 4, 26 - h / 2, 3, h}, spectrum[i]);
+        }
+        auto& title = GetFont(Face::Condensed, 21);
+        const float skinW = TextWidth(L"Skin", title);
+        Text(L"Skin", title, Palette::Text, {54, 0, 80, TitleH});
+        Text(L"Changer", title, Palette::Accent, {54 + skinW, 0, 110, TitleH});
+        const float subX = 54 + skinW + TextWidth(L"Changer", title) + 16;
+        DividerV(subX - 8, 12, 28);
+        Text(L"Insert esconde · sua arma, seu estilo", GetFont(Face::Sans, 12), Palette::Faint,
+            {subX + 4, 1, 330, TitleH});
         const RectF close(W - 46, 8, 36, 36);
-        if (IsHot(Hit::Close)) Round(close, 6, Palette::Key);
-        Cross(close, IsHot(Hit::Close) ? Palette::Text : Palette::Muted);
+        if (IsHot(Hit::Close)) Round(close, 6, Mix(Palette::Inset, 0xeb4b4b, 0.38f));
+        Cross(close, IsHot(Hit::Close) ? 0xffb4b4 : Palette::Muted);
         Mark(close, Hit::Close);
         float right = close.X - 8;
         {
             const RectF presets(right - 86, 9, 86, 34);
-            Round(presets, 6, presetPanel ? Palette::Raised : IsHot(Hit::PresetOpen) ? Palette::Key : Palette::Inset,
-                presetPanel ? Palette::Accent : Palette::Border);
+            Button(presets, presetPanel, IsHot(Hit::PresetOpen));
             Text(L"Presets", GetFont(Face::Display, 13.5f), presetPanel || !model.Presets().empty() ? Palette::Text : Palette::Muted,
                 presets, StringAlignmentCenter);
             if (!model.Presets().empty()) Dot(presets.GetRight() - 12, presets.Y + 7, 5, Palette::Good);
             Mark(presets, Hit::PresetOpen);
             right = presets.X - 8;
         }
+        {
+            // Pede ao jogo um material de arma novo (o do cache pode ter ficado com adesivos antigos).
+            const RectF refresh(right - 150, 9, 150, 34);
+            const bool usable = !model.Stopped() && model.SupportsStickers();
+            Button(refresh, false, usable && IsHot(Hit::RefreshMaterial));
+            Text(L"Atualizar material", GetFont(Face::Display, 13.5f), usable ? Palette::Text : Palette::Faint,
+                refresh, StringAlignmentCenter);
+            Mark(refresh, Hit::RefreshMaterial);
+            right = refresh.X - 8;
+        }
         if (skyGet && skySet) {
             const RectF skyButton(right - 64, 9, 64, 34);
             const bool custom = skyGet() != 0;
-            Round(skyButton, 6, skyPicker ? Palette::Raised : IsHot(Hit::SkyOpen) ? Palette::Key : Palette::Inset,
-                skyPicker ? Palette::Accent : Palette::Border);
+            Button(skyButton, skyPicker, IsHot(Hit::SkyOpen));
             Text(L"Céu", GetFont(Face::Display, 13.5f), custom || skyPicker ? Palette::Text : Palette::Muted, skyButton, StringAlignmentCenter);
             if (custom) Dot(skyButton.GetRight() - 12, skyButton.Y + 7, 5, Palette::Good); // ceu trocado
             Mark(skyButton, Hit::SkyOpen);
@@ -612,6 +698,12 @@ struct MenuView::Impl {
                     y += RowH;
                 }
             }
+            if (rail.size() > start + 1) { // cabecalho guarda: index = skins ativas, definition = total do grupo
+                int on = 0;
+                for (std::size_t i = start + 1; i < rail.size(); ++i) on += rail[i].active ? 1 : 0;
+                rail[start].index = on;
+                rail[start].definition = static_cast<unsigned>(rail.size() - start - 1);
+            }
             if (rail.size() == start + 1) { rail.pop_back(); y -= GroupH; } // grupo vazio nesta equipe
             else if (collapsed[category]) {
                 // Recolhido: so o titulo; o nome da skin escolhida no grupo fica ao lado dele.
@@ -658,8 +750,10 @@ struct MenuView::Impl {
                 if (!Sees(bar)) continue;
                 const bool hot = IsHot(Hit::RailItem, static_cast<int>(i));
                 const bool closed = collapsed[static_cast<std::size_t>(item.category)];
-                if (hot) Round(bar, 5, Palette::Hover);
-                const unsigned ink = hot ? Palette::Text : closed ? Palette::Muted : Palette::Faint;
+                Round(bar, 5, hot ? Palette::Hover : Mix(Palette::Rail, Palette::Plate, 0.55f));
+                const bool anyOn = item.index > 0;
+                const unsigned ink = hot ? Palette::Text : closed ? Palette::Text : Palette::Muted;
+                if (anyOn) Fill({bar.X, bar.Y + 6, 2, bar.Height - 12}, Palette::Good); // grupo com skin ativa
                 // Seta: para baixo = aberto, para a direita = recolhido.
                 Pen chevron(Rgb(ink), 1.5f);
                 chevron.SetStartCap(LineCapRound); chevron.SetEndCap(LineCapRound); chevron.SetLineJoin(LineJoinRound);
@@ -669,9 +763,12 @@ struct MenuView::Impl {
                 g->DrawLines(&chevron, closed ? shut : open, 3);
                 const float nameW = TextWidth(item.name, header) + 2;
                 Text(item.name, header, ink, {bar.X + 22, bar.Y, nameW, bar.Height});
+                constexpr float tallyW = 34;
+                Text(std::to_wstring(item.index) + L"/" + std::to_wstring(item.definition), GetFont(Face::Mono, 11),
+                    anyOn ? Palette::Good : Palette::Faint, {bar.GetRight() - 8 - tallyW, bar.Y, tallyW, bar.Height}, StringAlignmentFar);
                 // Recolhido com o item escolhido dentro: mostra qual e, para nao se perder.
                 if (closed && !item.detail.empty())
-                    Text(item.detail, detail, Palette::Muted, {bar.X + 30 + nameW, bar.Y, bar.GetRight() - 8 - (bar.X + 30 + nameW), bar.Height},
+                    Text(item.detail, detail, Palette::Muted, {bar.X + 30 + nameW, bar.Y, bar.GetRight() - 14 - tallyW - (bar.X + 30 + nameW), bar.Height},
                         StringAlignmentFar);
                 continue;
             }
@@ -683,7 +780,8 @@ struct MenuView::Impl {
             const bool hot = IsHot(Hit::RailItem, static_cast<int>(i));
             if (item.selected) Round(row, 5, Palette::Raised);
             else if (hot) Round(row, 5, Palette::Hover);
-            if (item.selected) Fill({row.X, row.Y + 7, 2, row.Height - 14}, Palette::Accent);
+            if (item.selected) Fill({row.X, row.Y + 6, 3, row.Height - 12}, item.active && item.rarity ? item.rarity : Palette::Accent);
+            else if (item.active) Fill({row.X, row.Y + 10, 2, row.Height - 20}, item.rarity ? Mix(Palette::Rail, item.rarity, 0.7f) : Palette::DotIdle);
             const float detailW = item.detail.empty() ? 0.0f : std::min(TextWidth(item.detail, detail) + 2, 96.0f);
             Text(item.name, item.selected ? selectedName : name, item.selected || hot ? Palette::Text : Palette::Muted,
                 {row.X + 12, row.Y, row.Width - 22 - detailW, row.Height});
@@ -723,7 +821,7 @@ struct MenuView::Impl {
         using namespace Layout;
         const RectF search(CatalogX + 16, SearchY, CatalogW - 32, SearchH);
         if (Sees(search)) {
-            Round(search, 6, Palette::Inset, model.Query().empty() ? Palette::Border : Palette::Faint);
+            Round(search, 7, Palette::Inset, !model.Query().empty() ? Palette::Muted : IsHot(Hit::Search) ? Palette::BorderStrong : Palette::Border);
             Pen lens(Rgb(Palette::Muted), 1.6f);
             lens.SetStartCap(LineCapRound); lens.SetEndCap(LineCapRound);
             g->DrawEllipse(&lens, search.X + 11.8f, search.Y + 11.8f, 8.4f, 8.4f);
@@ -748,27 +846,37 @@ struct MenuView::Impl {
     }
     void DrawCard(const cs2::CatalogSkin& skin, const RectF& card, bool selected, bool hot, bool applied, bool& complete) {
         using namespace Layout;
-        Round(card, 6, selected ? Palette::Raised : hot ? Palette::Hover : Palette::Plate, Palette::None);
-        // Luz da raridade subindo do chao do cartao, por tras da arma.
-        if (const auto* rarity = FindRarity(skin.weapon, skin.paint)) {
-            const RectF glow(card.X, card.Y + 26, card.Width, 50);
-            LinearGradientBrush wash(glow, Rgba(rarity->color, 0), Rgba(rarity->color, selected || hot ? 60 : 30), LinearGradientModeVertical);
-            g->FillRectangle(&wash, RectF(glow.X, glow.Y + 1, glow.Width, glow.Height - 1));
-            Fill({card.X, card.Y + 76, card.Width, 2}, rarity->color);
+        const auto* rarity = FindRarity(skin.weapon, skin.paint);
+        const unsigned tint = rarity ? rarity->color : Palette::DotIdle;
+        const bool lit = selected || hot;
+        Round(card, 7, selected ? Palette::Raised : hot ? Palette::Hover : Palette::Plate,
+            hot && !selected ? Mix(Palette::Border, tint, 0.55f) : Palette::None);
+        if (rarity) {
+            // Vitrine: a luz da raridade desce do topo e se acumula atras da arma (um gradiente por cartao).
+            const RectF glow(card.X + 1, card.Y + 8, card.Width - 2, 68);
+            LinearGradientBrush wash(glow, Rgba(tint, lit ? 14 : 4), Rgba(tint, lit ? 84 : 46), LinearGradientModeVertical);
+            g->FillRectangle(&wash, glow);
+            Fill({card.X + 12, card.Y + 1, card.Width - 24, 2}, tint); // filete de luz no topo
+            Fill({card.X + 1, card.Y + 76, card.Width - 2, lit ? 3.0f : 2.0f}, tint); // trilho da raridade
         }
         if (selected) { // contorno de 2 px: a selecao e o unico branco forte da grade
-            Round(card, 6, Palette::None, Palette::Accent);
-            Round({card.X + 1, card.Y + 1, card.Width - 2, card.Height - 2}, 5, Palette::None, Palette::Accent);
+            Round(card, 7, Palette::None, Palette::Accent);
+            Round({card.X + 1, card.Y + 1, card.Width - 2, card.Height - 2}, 6, Palette::None, Palette::Accent);
         }
         const RectF picture(card.X + 8, card.Y + 6, CardW - 16, 64);
         Bitmap* image = nullptr;
         const auto state = Thumbnail(skin.weapon, skin.paint, false, image);
         complete = state != ThumbState::Pending;
         if (state == ThumbState::Ready) Picture(image, picture);
-        else if (state == ThumbState::Missing) Text(L"sem imagem", GetFont(Face::Sans, 11), Palette::Faint, picture, StringAlignmentCenter);
-        Text(ShortName(skin), GetFont(selected ? Face::Semibold : Face::Sans, 12), selected || hot ? Palette::Text : Palette::Muted,
-            {card.X + 9, card.Y + 81, CardW - 18 - (applied ? 14.0f : 0.0f), 18});
-        if (applied) Dot(card.GetRight() - 16, card.Y + 87, 7, Palette::Good); // a skin em uso nesta arma
+        else if (state == ThumbState::Missing) Text(L"sem miniatura", GetFont(Face::Sans, 11), Palette::Faint, picture, StringAlignmentCenter);
+        else Text(L"carregando…", GetFont(Face::Sans, 11), Palette::Faint, picture, StringAlignmentCenter);
+        Text(ShortName(skin), GetFont(Face::Semibold, 12), lit ? Palette::Text : Mix(Palette::Muted, Palette::Text, 0.45f),
+            {card.X + 9, card.Y + 81, CardW - 18, 18});
+        if (applied) { // selo discreto: a skin em uso nesta arma
+            const RectF seal(card.GetRight() - 47, card.Y + 8, 40, 15);
+            Round(seal, 7.5f, Mix(Palette::Window, Palette::Good, 0.22f), Mix(Palette::Window, Palette::Good, 0.55f));
+            Text(L"ATIVA", GetFont(Face::Semibold, 9), Palette::Good, seal, StringAlignmentCenter);
+        }
     }
     void DrawCardCached(const cs2::CatalogSkin& skin, const RectF& card, bool selected, bool hot, bool applied) {
         using namespace Layout;
@@ -789,6 +897,24 @@ struct MenuView::Impl {
         if (!complete) return; // miniatura ainda nao carregada: nao guarda o cartao incompleto
         tiles.Insert(key, std::move(tile));
     }
+    static constexpr unsigned CatSun = 0xf3c76b; // sol decorativo dos cartoes de ceu
+    // Moldura dos cartoes de adesivo/chaveiro/ceu: borda iluminada no hover, contorno duplo + ponto quando escolhido.
+    void PickFrame(const RectF& card, bool selected, bool hot, unsigned tint) {
+        Round(card, 7, selected ? Palette::Raised : hot ? Palette::Hover : Palette::Plate,
+            selected ? Palette::Accent : hot ? Mix(Palette::Border, tint, 0.6f) : Palette::Border);
+        if (selected) {
+            Round({card.X + 1, card.Y + 1, card.Width - 2, card.Height - 2}, 6, Palette::None, Palette::Accent);
+            Dot(card.GetRight() - 15, card.GetBottom() - 17, 7, Palette::Good);
+        }
+    }
+    // Estado vazio da grade: caixa tracejada com uma frase curta.
+    void EmptyShelf(const wchar_t* headline, const std::wstring& hint, float top) {
+        using namespace Layout;
+        const RectF box(CatalogX + (CatalogW - 320) / 2, top, 320, 92);
+        Round(box, 10, Palette::Plate, Palette::Border, true);
+        Text(headline, GetFont(Face::Condensed, 19), Palette::Text, {box.X, box.Y + 18, box.Width, 26}, StringAlignmentCenter);
+        Text(hint, GetFont(Face::Sans, 12), Palette::Muted, {box.X + 16, box.Y + 50, box.Width - 32, 20}, StringAlignmentCenter);
+    }
     void RefreshVisible() {
         if (visibleValid && visibleDefinition == model.CatalogDefinition() && visibleQuery == model.Query()) return;
         visible = model.Skins();
@@ -801,8 +927,13 @@ struct MenuView::Impl {
         using namespace Layout;
         if (!Sees({CatalogX, HeadingY, CatalogW, 24})) { if (back != Hit::None) Mark({InspectorX - 16 - 120, HeadingY - 3, 120, 26}, back); return; }
         auto& heading = GetFont(Face::Condensed, 19);
+        const float titleW = std::min(TextWidth(title, heading), 300.0f);
         Text(title, heading, Palette::Text, {GridX, HeadingY - 2, 300, 24});
-        Text(detail, GetFont(Face::Mono, 13), Palette::Faint, {GridX + std::min(TextWidth(title, heading), 300.0f) + 10, HeadingY, 220, 22});
+        Fill({GridX + 1, HeadingY + 22, 22, 2}, Palette::Accent); // sublinhado de marca
+        auto& count = GetFont(Face::Mono, 12);
+        const RectF chip(GridX + titleW + 12, HeadingY + 1, std::min(TextWidth(detail, count) + 18, 170.0f), 20);
+        Round(chip, 10, Palette::Plate, Palette::Border);
+        Text(detail, count, Palette::Muted, chip, StringAlignmentCenter);
         if (back != Hit::None) {
             const RectF button(InspectorX - 16 - 120, HeadingY - 3, 120, 26);
             Round(button, 6, IsHot(back) ? Palette::Key : Palette::Plate, Palette::BorderStrong);
@@ -819,13 +950,15 @@ struct MenuView::Impl {
         thumbTravel = track - height;
         thumbY = GridTop + 2 + thumbTravel * scroll / scrollMax;
         const bool active = IsHot(Hit::ScrollThumb) || drag == Hit::ScrollThumb;
-        Round({InspectorX - 9, thumbY, 4, height}, 2, active ? Palette::DotIdle : Palette::Scroll);
+        Round({InspectorX - 9, GridTop + 2, 4, track}, 2, Palette::Inset);
+        Round({InspectorX - 9, thumbY, 4, height}, 2, active ? Palette::Muted : Palette::Scroll);
         Mark({InspectorX - 12, thumbY, 10, height}, Hit::ScrollThumb);
     }
     void DrawCatalog() {
         using namespace Layout;
         if (!Begin(Section::Catalog)) return;
         Fill({CatalogX, TitleH, CatalogW, H - TitleH}, Palette::Window);
+        FadeV({CatalogX, TitleH, CatalogW, 84}, Palette::Accent, 16, 0); // luz sutil no topo; acaba em GridTop
         DrawSearch();
         if (skyPicker && skyGet && skySet) { DrawSkyCatalog(); return; }
         if (stickerSlot >= 0 && model.SupportsStickers()) { DrawStickerCatalog(); return; }
@@ -861,7 +994,7 @@ struct MenuView::Impl {
         }
         g->Restore(outside);
         if (visible.empty())
-            Text(L"Nenhuma skin com esse nome.", GetFont(Face::Sans, 13), Palette::Muted, {CatalogX, GridTop + 48, CatalogW, 20}, StringAlignmentCenter);
+            EmptyShelf(L"Vitrine vazia", L"Nada com esse nome. Tente outro termo.", GridTop + 40);
         GridScrollbar(viewport, content);
     }
     // Seletor de adesivos: a grade lista os adesivos do jogo para o slot aberto.
@@ -897,15 +1030,17 @@ struct MenuView::Impl {
             if (!Sees(card)) continue;
             const auto* sticker = i == 0 ? nullptr : stickerVisible[static_cast<std::size_t>(i - 1)];
             const bool selected = sticker ? sticker->id == current : current == 0;
-            Round(card, 6, selected ? Palette::Raised : IsHot(Hit::Sticker, i) ? Palette::Hover : Palette::Plate,
-                selected ? Palette::Accent : Palette::Border);
+            PickFrame(card, selected, IsHot(Hit::Sticker, i), sticker ? sticker->color : Palette::Muted);
             if (!sticker) {
-                Text(L"Nenhum", GetFont(Face::Display, 13.5f), Palette::Text, {card.X + 10, card.Y + 12, card.Width - 20, 18});
-                Text(L"esvazia o slot", GetFont(Face::Sans, 11), Palette::Muted, {card.X + 10, card.Y + 32, card.Width - 20, 18});
+                const RectF hole(card.X + 10, card.Y + 18, 26, 26);
+                Round(hole, 13, Palette::Inset, Palette::BorderStrong, true);
+                Cross(hole, Palette::Muted, 4);
+                Text(L"Nenhum", GetFont(Face::Display, 13.5f), Palette::Text, {card.X + 44, card.Y + 12, card.Width - 52, 18});
+                Text(L"esvazia o slot", GetFont(Face::Sans, 11), Palette::Muted, {card.X + 44, card.Y + 32, card.Width - 50, 18});
                 continue;
             }
             auto nameBox = RectF(card.X + 8, card.Y + 6, card.Width - 16, card.Height - 14);
-            if (auto* artwork = StickerImage(sticker->id)) {
+            if (auto* artwork = StickerImage(sticker->id, true)) {
                 g->DrawImage(artwork, RectF(nameBox.X, card.Y + 14, 34, 34));
                 nameBox.X += 40;
                 nameBox.Width -= 40;
@@ -917,6 +1052,8 @@ struct MenuView::Impl {
             g->Restore(state);
         }
         g->Restore(outside);
+        if (stickerVisible.empty() && !model.Query().empty())
+            EmptyShelf(L"Esse adesivo fugiu", L"Nada com esse nome. Tente outro termo.", GridTop + 2 + StickerCardH + 30);
         GridScrollbar(viewport, content);
     }
     // Seletor de chaveiros (charms): o primeiro cartao remove o chaveiro da arma.
@@ -949,15 +1086,17 @@ struct MenuView::Impl {
             if (!Sees(card)) continue;
             const auto* keychain = i == 0 ? nullptr : keychainVisible[static_cast<std::size_t>(i - 1)];
             const bool selected = keychain ? keychain->id == current : current == 0;
-            Round(card, 6, selected ? Palette::Raised : IsHot(Hit::Keychain, i) ? Palette::Hover : Palette::Plate,
-                selected ? Palette::Accent : Palette::Border);
+            PickFrame(card, selected, IsHot(Hit::Keychain, i), keychain ? keychain->color : Palette::Muted);
             if (!keychain) {
-                Text(L"Nenhum", GetFont(Face::Display, 13.5f), Palette::Text, {card.X + 10, card.Y + 12, card.Width - 20, 18});
-                Text(L"tira o chaveiro", GetFont(Face::Sans, 11), Palette::Muted, {card.X + 10, card.Y + 32, card.Width - 20, 18});
+                const RectF hole(card.X + 10, card.Y + 18, 26, 26);
+                Round(hole, 13, Palette::Inset, Palette::BorderStrong, true);
+                Cross(hole, Palette::Muted, 4);
+                Text(L"Nenhum", GetFont(Face::Display, 13.5f), Palette::Text, {card.X + 44, card.Y + 12, card.Width - 52, 18});
+                Text(L"tira o chaveiro", GetFont(Face::Sans, 11), Palette::Muted, {card.X + 44, card.Y + 32, card.Width - 50, 18});
                 continue;
             }
             auto nameBox = RectF(card.X + 8, card.Y + 6, card.Width - 16, card.Height - 14);
-            if (auto* artwork = KeychainImage(keychain->id)) {
+            if (auto* artwork = KeychainImage(keychain->id, true)) {
                 g->DrawImage(artwork, RectF(nameBox.X, card.Y + 14, 34, 34));
                 nameBox.X += 40;
                 nameBox.Width -= 40;
@@ -969,6 +1108,8 @@ struct MenuView::Impl {
             g->Restore(state);
         }
         g->Restore(outside);
+        if (keychainVisible.empty() && !model.Query().empty())
+            EmptyShelf(L"Chaveiro em falta", L"Nada com esse nome. Tente outro termo.", GridTop + 2 + StickerCardH + 30);
         GridScrollbar(viewport, content);
     }
     // Seletor de ceu: o primeiro cartao e o ceu do proprio mapa.
@@ -994,20 +1135,80 @@ struct MenuView::Impl {
             if (!Sees(card)) continue;
             const auto* sky = i == 0 ? nullptr : &cs2::SkyCatalog[static_cast<std::size_t>(i - 1)];
             const bool selected = sky ? sky->id == current : current == 0;
-            Round(card, 6, selected ? Palette::Raised : IsHot(Hit::Sky, i) ? Palette::Hover : Palette::Plate,
-                selected ? Palette::Accent : Palette::Border);
+            const bool hotSky = IsHot(Hit::Sky, i);
+            PickFrame(card, selected, hotSky, CatSun);
+            Dot(card.GetRight() - 24, card.Y + 9, 12, Mix(Palette::Plate, CatSun, selected || hotSky ? 0.95f : sky ? 0.5f : 0.25f));
             Text(sky ? sky->name : L"Original do mapa", GetFont(Face::Display, 13.5f), Palette::Text,
-                {card.X + 10, card.Y + 8, card.Width - 20, card.Height - 16}, StringAlignmentNear, true);
+                {card.X + 10, card.Y + 8, card.Width - 38, card.Height - 16}, StringAlignmentNear, true);
         }
         g->Restore(outside);
         GridScrollbar(viewport, content);
     }
 
     // ---- ajustes da skin escolhida -----------------------------------------
+    static constexpr unsigned InspDanger = 0xe0645a;
+    static constexpr unsigned InspWearColor[5] = {0x5fd08a, 0xa6d35f, 0xe6c24a, 0xe58a3c, 0xd9534f}; // FN..BS
+    static constexpr unsigned InspScrapeNew = 0xe9e6dc, InspScrapeOld = 0x5a4c40;
+    static unsigned InspWearTint(float wear) {
+        for (int i = 0; i < 5; ++i) if (ConditionHolds(Conditions[i], wear)) return InspWearColor[i];
+        return Palette::Text;
+    }
+    static void InspPath(GraphicsPath& path, RectF box, float radius) {
+        const float d = std::min({radius * 2, box.Width, box.Height});
+        path.AddArc(box.X, box.Y, d, d, 180, 90);
+        path.AddArc(box.GetRight() - d, box.Y, d, d, 270, 90);
+        path.AddArc(box.GetRight() - d, box.GetBottom() - d, d, d, 0, 90);
+        path.AddArc(box.X, box.GetBottom() - d, d, d, 90, 90);
+        path.CloseFigure();
+    }
+    // Trilha de slider com gradiente (1 brush); `veil` apaga o trecho depois da agulha.
+    void InspTrack(float y, float knobX, const Color* colors, const float* positions, int count, bool veil) {
+        const RectF track(Layout::IX, y + 4, Layout::IW, 6);
+        GraphicsPath path; InspPath(path, track, 3);
+        LinearGradientBrush brush(PointF(Layout::IX, 0), PointF(Layout::IX + Layout::IW, 0), colors[0], colors[count - 1]);
+        if (count > 2) brush.SetInterpolationColors(colors, positions, count);
+        g->FillPath(&brush, &path);
+        if (veil) {
+            const auto state = g->Save();
+            g->SetClip(RectF(knobX, y, Layout::IX + Layout::IW - knobX + 1, 14), CombineModeIntersect);
+            SolidBrush shade(Rgba(Palette::Panel, 170));
+            g->FillPath(&shade, &path);
+            g->Restore(state);
+        }
+    }
+    void InspNeedle(float y, float knobX, bool active, unsigned tint) {
+        if (active) Dot(knobX - 11, y - 4, 22, Mix(Palette::Panel, tint, 0.28f));
+        Round({knobX - 4, y - 4, 8, 22}, 4, active ? Palette::AccentHover : Palette::Accent, Palette::Panel);
+        Dot(knobX - 2.5f, y + 4.5f, 5, tint);
+    }
+    // Rotulo de ajuste + dica curta e discreta ao lado.
+    void InspLabel(const wchar_t* title, const wchar_t* hint, float y) {
+        Label(title, y);
+        const float x = Layout::IX + TextWidth(title, GetFont(Face::Display, 13)) + 8;
+        Text(hint, GetFont(Face::Sans, 11.5f), Palette::Faint, {x, y, Layout::IX + Layout::IW - x, 18});
+    }
+    // Setas vetoriais dos botoes de posicao (Centro/Padrao continuam como texto).
+    void InspMoveGlyph(const RectF& box, int index, bool hot) {
+        if (index == MoveReset) return;
+        Pen pen(Rgb(hot ? Palette::AccentHover : Palette::Text), 1.7f);
+        pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound); pen.SetLineJoin(LineJoinRound);
+        const float cx = box.X + box.Width / 2, cy = box.Y + box.Height / 2;
+        if (index == RotateLeft || index == RotateRight) {
+            pen.SetEndCap(LineCapArrowAnchor);
+            const bool left = index == RotateLeft;
+            g->DrawArc(&pen, cx - 5.5f, cy - 5.5f, 11.0f, 11.0f, left ? 300.0f : 240.0f, left ? -250.0f : 250.0f);
+            return;
+        }
+        const float dx = index == MoveLeft ? -1.0f : index == MoveRight ? 1.0f : 0.0f;
+        const float dy = index == MoveUp ? -1.0f : index == MoveDown ? 1.0f : 0.0f;
+        const PointF pts[3] = {{cx - dx * 2.5f + dy * 5, cy - dy * 2.5f + dx * 5}, {cx + dx * 2.5f, cy + dy * 2.5f},
+                               {cx - dx * 2.5f - dy * 5, cy - dy * 2.5f - dx * 5}};
+        g->DrawLines(&pen, pts, 3);
+    }
     void DrawInspector() {
         using namespace Layout;
         if (!Begin(Section::Inspector)) return;
-        Fill({InspectorX, TitleH, W - InspectorX, H - TitleH}, Palette::Panel);
+        GradientV({InspectorX, TitleH, W - InspectorX, H - TitleH}, Mix(Palette::Panel, Palette::Violet, 0.07f), Palette::Panel);
         Fill({InspectorX, TitleH, 1, H - TitleH}, Palette::Border);
         const auto& draft = model.Draft();
         const auto* skin = draft.enabled ? model.Skin() : nullptr;
@@ -1016,7 +1217,7 @@ struct MenuView::Impl {
         DrawStage(preview, skin);
         if (!skin) {
             Text(CurrentName(), GetFont(Face::Condensed, 26), Palette::Text, {IX, HeadY, IW, 32});
-            Text(L"Escolha uma skin na lista do meio. Ela já entra no jogo, sem botão para confirmar.",
+            Text(L"Nada escolhido ainda. Pegue uma skin na lista do meio: ela já entra no jogo, sem botão de confirmar.",
                 body, Palette::Muted, {IX, HeadY + 36, IW, 60}, StringAlignmentNear, true);
             DrawStatus();
             return;
@@ -1029,13 +1230,21 @@ struct MenuView::Impl {
         const auto* rarity = FindRarity(skin->weapon, skin->paint);
         if (Sees({IX, HeadY, IW, 50})) {
             auto& smallFont = GetFont(Face::Sans, 12.5f);
+            Fill({IX - 12, HeadY + 3, 3, 44}, rarity ? rarity->color : Palette::BorderStrong);
             Text(CurrentName(), smallFont, Palette::Muted, {IX, HeadY, IW, 16});
-            if (rarity) Text(rarity->name, GetFont(Face::Semibold, 12.5f), rarity->color, {IX, HeadY, IW, 16}, StringAlignmentFar);
+            if (rarity) {
+                auto& tag = GetFont(Face::Semibold, 11.5f);
+                const float tagW = TextWidth(rarity->name, tag) + 22;
+                const RectF pill(IX + IW - tagW, HeadY - 2, tagW, 20);
+                Round(pill, 10, Mix(Palette::Panel, rarity->color, 0.2f), Mix(Palette::Panel, rarity->color, 0.7f));
+                Dot(pill.X + 8, pill.Y + 7, 6, rarity->color);
+                Text(rarity->name, tag, rarity->color, {pill.X + 17, pill.Y + 1, pill.Width - 19, 18});
+            }
             Text(ShortName(*skin), GetFont(Face::Condensed, 27), Palette::Text, {IX, HeadY + 17, IW, 34});
         }
         DrawStatus();
         if (IsAgentSlot(model.Slot())) {
-            Text(L"Agentes não têm desgaste nem padrão. Vale para a equipe deste slot.",
+            Text(L"Agentes dispensam desgaste e padrão: já saem bem-vestidos. Vale para a equipe deste slot.",
                 body, Palette::Muted, {IX, WearLabelY, IW, 40}, StringAlignmentNear, true);
         } else {
             DrawWear(*skin);
@@ -1043,21 +1252,31 @@ struct MenuView::Impl {
             if (model.SupportsStatTrak()) DrawStatTrak();
             if (model.SupportsStickers()) DrawStickers();
             if (model.SupportsStickerPlacement()) DrawStickerPlacement();
+            if (model.SupportsStickers()) DrawStickerScrape();
             if (model.SupportsKeychain()) { DrawKeychain(); DrawKeychainPlacement(); }
         }
         const RectF remove(IX, RemoveY, 112, 30);
         if (Sees(remove)) {
-            Round(remove, 6, IsHot(Hit::Remove) ? Palette::Key : Palette::Panel, IsHot(Hit::Remove) ? Palette::Faint : Palette::BorderStrong);
-            Text(L"Remover skin", GetFont(Face::Sans, 12.5f), IsHot(Hit::Remove) ? Palette::Text : Palette::Muted, remove, StringAlignmentCenter);
+            Round(remove, 6, IsHot(Hit::Remove) ? Mix(Palette::Key, InspDanger, 0.22f) : Palette::Panel,
+                IsHot(Hit::Remove) ? Mix(Palette::Faint, InspDanger, 0.7f) : Mix(Palette::BorderStrong, InspDanger, 0.25f));
+            Cross({remove.X + 9, remove.Y + 9, 12, 12}, IsHot(Hit::Remove) ? InspDanger : Mix(Palette::Muted, InspDanger, 0.4f), 3.5f);
+            Text(L"Remover skin", GetFont(Face::Sans, 12.5f), IsHot(Hit::Remove) ? Palette::Text : Mix(Palette::Muted, InspDanger, 0.3f),
+                {remove.X + 12, remove.Y, remove.Width - 12, remove.Height}, StringAlignmentCenter);
         }
         Mark(remove, Hit::Remove);
     }
     // Palco da previa: a arma sobre um foco de luz na cor da raridade.
     void DrawStage(const RectF& stage, const cs2::CatalogSkin* skin) {
         if (!Sees(stage)) return;
-        Round(stage, 10, Palette::Inset, Palette::Border);
+        Round(stage, 10, Palette::Inset, RarityColor(skin) ? Mix(Palette::Border, RarityColor(skin), 0.5f) : Palette::Border);
         const unsigned color = RarityColor(skin);
         if (!color) return;
+        {
+            GraphicsPath body;
+            InspPath(body, RectF(stage.X + 1, stage.Y + 1, stage.Width - 2, stage.Height - 2), 9);
+            LinearGradientBrush wash(PointF(0, stage.Y), PointF(0, stage.GetBottom()), Rgba(color, 6), Rgba(color, 58));
+            g->FillPath(&wash, &body);
+        }
         GraphicsPath spot;
         spot.AddEllipse(stage.X - stage.Width * 0.1f, stage.Y + stage.Height * 0.18f, stage.Width * 1.2f, stage.Height * 1.25f);
         PathGradientBrush light(&spot);
@@ -1070,7 +1289,20 @@ struct MenuView::Impl {
         g->SetClip(RectF(stage.X + 1, stage.Y + 1, stage.Width - 2, stage.Height - 2), CombineModeIntersect);
         g->FillPath(&light, &spot);
         g->Restore(state);
-        Fill({stage.X + 10, stage.GetBottom() - 2, stage.Width - 20, 2}, color); // linha do chao
+        {
+            const Color glow[3] = {Rgba(color, 0), Rgba(color, 255), Rgba(color, 0)};
+            const float glowAt[3] = {0.0f, 0.5f, 1.0f};
+            LinearGradientBrush ground(PointF(stage.X + 6, 0), PointF(stage.GetRight() - 6, 0), glow[0], glow[1]);
+            ground.SetInterpolationColors(glow, glowAt, 3);
+            g->FillRectangle(&ground, stage.X + 6, stage.GetBottom() - 3, stage.Width - 12, 2.0f);
+        }
+        Pen bracket(Rgba(color, 190), 1.5f);
+        bracket.SetStartCap(LineCapRound); bracket.SetEndCap(LineCapRound); bracket.SetLineJoin(LineJoinRound);
+        const float bx0 = stage.X + 9, by0 = stage.Y + 9, bx1 = stage.GetRight() - 9, by1 = stage.GetBottom() - 9, arm = 9;
+        const PointF topLeft[3] = {{bx0, by0 + arm}, {bx0, by0}, {bx0 + arm, by0}};
+        const PointF bottomRight[3] = {{bx1, by1 - arm}, {bx1, by1}, {bx1 - arm, by1}};
+        g->DrawLines(&bracket, topLeft, 3);
+        g->DrawLines(&bracket, bottomRight, 3);
     }
     // Estado do jogo, discreto, no topo do painel (verde = ja esta na arma).
     void DrawStatus() {
@@ -1080,7 +1312,9 @@ struct MenuView::Impl {
         auto& font = GetFont(Face::Sans, 11.5f);
         const float width = std::min(TextWidth(status, font) + 26, IW - 16);
         const RectF chip(IX + IW - 8 - width, PreviewY + 8, width, 20);
-        Round(chip, 10, Palette::Inset, Palette::BorderStrong);
+        Round(chip, 10, good ? Mix(Palette::Inset, Palette::Good, 0.14f) : Palette::Inset,
+            good ? Mix(Palette::BorderStrong, Palette::Good, 0.45f) : Palette::BorderStrong);
+        if (good) Dot(chip.X + 5.5f, chip.Y + 4, 12, Mix(Palette::Inset, Palette::Good, 0.3f));
         Dot(chip.X + 8, chip.Y + 6.5f, 7, good ? Palette::Good : model.Stopped() ? Palette::Faint : Palette::DotIdle);
         Text(status, font, good ? Palette::Text : Palette::Muted, {chip.X + 19, chip.Y, chip.Width - 23, chip.Height});
     }
@@ -1093,11 +1327,13 @@ struct MenuView::Impl {
             Label(L"Desgaste", WearLabelY);
             auto& number = GetFont(Face::Display, 15);
             const std::wstring value = Fixed(draft.wear, 3);
-            const float numberW = TextWidth(value, number);
-            Text(value, number, Palette::Text, {IX + IW - numberW - 2, WearLabelY - 2, numberW + 2, 20});
+            auto& big = GetFont(Face::Display, 18);
+            const float numberW = TextWidth(value, big);
+            const unsigned tint = InspWearTint(draft.wear);
+            Text(value, big, tint, {IX + IW - numberW - 2, WearLabelY - 5, numberW + 2, 24});
             for (int i = 0; i < 5; ++i)
                 if (ConditionHolds(Conditions[i], draft.wear))
-                    Text(ConditionNames[i], GetFont(Face::Sans, 12), Palette::Muted, {IX + 90, WearLabelY, IW - 90 - numberW - 10, 18}, StringAlignmentFar);
+                    Text(ConditionNames[i], GetFont(Face::Sans, 12), tint, {IX + 90, WearLabelY + 1, IW - 90 - numberW - 10, 18}, StringAlignmentFar);
         }
         const float range = skin.maxWear - skin.minWear;
         const auto at = [&](float wear) { // x do centro do botao para um valor de desgaste
@@ -1107,9 +1343,23 @@ struct MenuView::Impl {
         const float knobX = at(draft.wear);
         const bool active = IsHot(Hit::Slider) || drag == Hit::Slider;
         if (Sees({IX, SliderY - 4, IW, SliderKnob + 8})) {
-            Round({IX, SliderY + 5, IW, 4}, 2, Palette::BorderStrong);
-            Round({IX, SliderY + 5, knobX - IX, 4}, 2, Palette::Accent);
-            Round({knobX - 3, SliderY - 3, 6, SliderKnob + 6}, 3, active ? Palette::AccentHover : Palette::Accent); // agulha
+            Color stopColor[7]; float stopAt[7]; int stops = 0, lastIdx = -1;
+            for (int i = 0; i < 5 && stops < 6; ++i) {
+                if (!ConditionAvailable(Conditions[i], skin)) continue;
+                const float a = i == 0 || Conditions[i].low <= skin.minWear ? IX : at(Conditions[i].low);
+                const float b = Conditions[i].high >= skin.maxWear ? IX + IW : at(Conditions[i].high);
+                const float mid = ((a + b) / 2 - IX) / IW;
+                lastIdx = i;
+                if (stops == 0) { stopColor[0] = Rgb(InspWearColor[i]); stopAt[0] = 0.0f; stops = 1; }
+                else if (mid > stopAt[stops - 1] + 0.01f && mid < 0.99f) { stopColor[stops] = Rgb(InspWearColor[i]); stopAt[stops++] = mid; }
+            }
+            if (stops == 0) { stopColor[0] = Rgb(InspWearColor[0]); stopAt[0] = 0.0f; stops = 1; lastIdx = 0; }
+            stopColor[stops] = Rgb(InspWearColor[lastIdx]); stopAt[stops++] = 1.0f;
+            InspTrack(SliderY, knobX, stopColor, stopAt, stops, true);
+            for (int i = 1; i < 5; ++i)
+                if (ConditionAvailable(Conditions[i], skin) && Conditions[i].low > skin.minWear)
+                    Fill({at(Conditions[i].low) - 0.5f, SliderY + 4, 1, 6}, Palette::Panel);
+            InspNeedle(SliderY, knobX, active, InspWearTint(draft.wear)); // agulha
         }
         Mark({IX, SliderY - 4, IW, SliderKnob + 8}, Hit::Slider);
         auto& label = GetFont(Face::Display, 11.5f);
@@ -1122,9 +1372,10 @@ struct MenuView::Impl {
             const bool current = ConditionHolds(condition, draft.wear), hot = IsHot(Hit::Condition, i);
             if (Sees(cell)) {
                 Fill({cell.X + (left > IX ? 1.0f : 0.0f), cell.Y, cell.Width - (left > IX ? 1.0f : 0.0f), 3},
-                    current ? Palette::Accent : hot ? Palette::Faint : Palette::BorderStrong);
-                if (cell.Width >= TextWidth(condition.shortName, label) + 4)
-                    Text(condition.shortName, label, current ? Palette::Text : hot ? Palette::Muted : Palette::Faint,
+                    current ? InspWearColor[i] : hot ? Mix(Palette::BorderStrong, InspWearColor[i], 0.7f) : Mix(Palette::BorderStrong, InspWearColor[i], 0.3f));
+                if (current) Round({cell.X + 1, cell.Y + 5, cell.Width - 2, 16}, 5, Mix(Palette::Panel, InspWearColor[i], 0.2f), Mix(Palette::Panel, InspWearColor[i], 0.65f));
+            if (cell.Width >= TextWidth(condition.shortName, label) + 4)
+                    Text(condition.shortName, label, current ? InspWearColor[i] : hot ? Palette::Muted : Palette::Faint,
                         {cell.X, cell.Y + 5, cell.Width, 15}, StringAlignmentCenter);
             }
             Mark(cell, Hit::Condition, i);
@@ -1138,11 +1389,13 @@ struct MenuView::Impl {
         const RectF plus(random.X - 6 - SeedH, SeedY, SeedH, SeedH);
         const RectF field(minus.GetRight() + 6, SeedY, plus.X - 6 - minus.GetRight() - 6, SeedH);
         if (Sees({IX, SeedLabelY, IW, SeedY + SeedH - SeedLabelY})) {
-            Label(L"Padrão", SeedLabelY);
+            InspLabel(L"Padrão", L"cada número, um desenho diferente", SeedLabelY);
             Square(minus, Hit::SeedMinus, 0); PlusMinus(minus, false);
             Square(plus, Hit::SeedPlus, 0); PlusMinus(plus, true);
             NumberField(field, Field::Seed, Hit::SeedField, std::to_wstring(draft.seed), true);
             Square(random, Hit::SeedRandom, 0);
+            Round({random.X + random.Width / 2 - 9, random.Y + random.Height / 2 - 9, 18, 18}, 5, Palette::None,
+                IsHot(Hit::SeedRandom) ? Palette::Text : Palette::Faint);
             for (int i = 0; i < 5; ++i) { // dado: cinco pontos
                 static const float pips[5][2] = {{-5, -5}, {5, -5}, {0, 0}, {-5, 5}, {5, 5}};
                 Dot(random.X + random.Width / 2 + pips[i][0] - 1.5f, random.Y + random.Height / 2 + pips[i][1] - 1.5f, 3, Palette::Muted);
@@ -1161,6 +1414,10 @@ struct MenuView::Impl {
         const RectF field(IX + IW - 120, StatY, 120, SeedH);
         if (Sees({IX, StatY, IW, SeedH})) {
             Switch(switchBox, on, available);
+            if (on) {
+                Round(switchBox, switchBox.Height / 2, Palette::StatTrak);
+                Dot(switchBox.GetRight() - 3 - (switchBox.Height - 6), switchBox.Y + 3, switchBox.Height - 6, Palette::OnAccent);
+            }
             Text(available ? L"StatTrak™" : L"Sem StatTrak™ nesta skin", GetFont(on ? Face::Display : Face::Sans, 13.5f),
                 on ? Palette::StatTrak : available ? Palette::Muted : Palette::Faint, {switchBox.GetRight() + 10, StatY, 180, SeedH});
             if (on) NumberField(field, Field::StatTrak, Hit::StatField, std::to_wstring(draft.statTrak), true);
@@ -1173,7 +1430,7 @@ struct MenuView::Impl {
         using namespace Layout;
         const auto& draft = model.Draft();
         const float gap = (IW - 5 * StickerTile) / 4;
-        if (Sees({IX, StickerLabelY, IW, 16})) Label(L"Adesivos", StickerLabelY);
+        if (Sees({IX, StickerLabelY, IW, 16})) InspLabel(L"Adesivos", L"toque num slot e capriche", StickerLabelY);
         const bool visibleRow = Sees({IX, StickerY, IW, StickerTile});
         for (int slot = 0; slot < static_cast<int>(draft.stickers.size()); ++slot) {
             const RectF tile(IX + slot * (StickerTile + gap), StickerY, StickerTile, StickerTile);
@@ -1181,7 +1438,8 @@ struct MenuView::Impl {
             const RectF clear(tile.GetRight() - 15, tile.Y + 1, 14, 14);
             if (visibleRow) {
                 const bool selected = stickerSlot == slot;
-                Round(tile, 6, selected ? Palette::Raised : IsHot(Hit::StickerSlot, slot) ? Palette::Hover : Palette::Inset,
+                if (selected) Round(RectF(tile.X - 2, tile.Y - 2, tile.Width + 4, tile.Height + 4), 8, Palette::None, Mix(Palette::Panel, Palette::Accent, 0.35f));
+            Round(tile, 6, selected ? Palette::Raised : IsHot(Hit::StickerSlot, slot) ? Palette::Hover : Palette::Inset,
                     selected ? Palette::Accent : Palette::BorderStrong, !sticker && !selected);
                 if (sticker) {
                     if (auto* artwork = StickerImage(sticker->id)) g->DrawImage(artwork, RectF(tile.X + 7, tile.Y + 7, tile.Width - 14, tile.Height - 14));
@@ -1192,7 +1450,14 @@ struct MenuView::Impl {
                         Cross(clear, IsHot(Hit::StickerClear, slot) ? Palette::Text : Palette::Muted, 3);
                     }
                 } else {
-                    PlusMinus(tile, true);
+                    const bool hotSlot = IsHot(Hit::StickerSlot, slot);
+                Pen plus(Rgb(hotSlot || selected ? Palette::Text : Palette::Faint), 1.6f);
+                plus.SetStartCap(LineCapRound); plus.SetEndCap(LineCapRound);
+                const float px = tile.X + tile.Width / 2, py = tile.Y + tile.Height / 2 - 2;
+                g->DrawLine(&plus, px - 6, py, px + 6, py);
+                g->DrawLine(&plus, px, py - 6, px, py + 6);
+                const wchar_t digit[2] = {static_cast<wchar_t>(L'1' + slot), 0};
+                Text(digit, GetFont(Face::Mono, 10), Palette::Faint, {tile.X + 6, tile.Y + 4, 12, 14});
                     // Slot sem posicao propria no modelo desta arma: posicao livre.
                     if (model.StickerSlotFree(static_cast<std::size_t>(slot)))
                         Text(L"livre", GetFont(Face::Sans, 9.5f), Palette::Faint, {tile.X, tile.GetBottom() - 15, tile.Width, 12}, StringAlignmentCenter);
@@ -1208,7 +1473,7 @@ struct MenuView::Impl {
         const auto& draft = model.Draft();
         if (stickerSlot < 0 || stickerSlot >= static_cast<int>(draft.stickers.size()) ||
             !draft.stickers[static_cast<std::size_t>(stickerSlot)]) return;
-        static constexpr const wchar_t* labels[MoveCount] = {L"◀", L"▶", L"▲", L"▼", L"↺", L"↻", L"Centro"};
+        static constexpr const wchar_t* labels[MoveCount] = {L"", L"", L"", L"", L"", L"", L"Centro"};
         const float centerW = 64, gap = 5;
         const float buttonW = (IW - centerW - 6 * gap - 8) / 6;
         float x = IX;
@@ -1216,7 +1481,8 @@ struct MenuView::Impl {
             const float width = i == MoveReset ? centerW : buttonW;
             const RectF box(x, PlacementY, width, PlacementH);
             if (Sees(box)) {
-                Round(box, 6, IsHot(Hit::StickerMove, i) ? Palette::Key : Palette::Plate, Palette::BorderStrong);
+                Round(box, 6, IsHot(Hit::StickerMove, i) ? Palette::Key : Palette::Plate, IsHot(Hit::StickerMove, i) ? Palette::Faint : Palette::BorderStrong);
+                InspMoveGlyph(box, i, IsHot(Hit::StickerMove, i));
                 Text(labels[i], GetFont(Face::Sans, i == MoveReset ? 11.5f : 13), Palette::Text, box, StringAlignmentCenter);
             }
             Mark(box, Hit::StickerMove, i);
@@ -1232,6 +1498,33 @@ struct MenuView::Impl {
             swprintf_s(text, L"Slot %d%s  x %+.3f  y %+.3f  %+.0f°  Shift: passo maior", stickerSlot + 1, note, placement.x, placement.y, placement.rotation);
             Text(text, GetFont(Face::Mono, 11.5f), Palette::Faint, {IX, ReadoutY, IW, 16});
         }
+    }
+    // Raspado (desgaste) do adesivo do slot aberto: 0% = novo, 100% = todo raspado.
+    void DrawStickerScrape() {
+        using namespace Layout;
+        const auto& draft = model.Draft();
+        if (stickerSlot < 0 || stickerSlot >= static_cast<int>(draft.stickers.size()) ||
+            !draft.stickers[static_cast<std::size_t>(stickerSlot)]) return;
+        const float scrape = draft.stickerWear[static_cast<std::size_t>(stickerSlot)];
+        if (Sees({IX, ScrapeLabelY, IW, 18})) {
+            wchar_t text[32]{};
+            swprintf_s(text, L"Raspado · Slot %d", stickerSlot + 1);
+            InspLabel(text, L"do novo ao gasto", ScrapeLabelY);
+            auto& number = GetFont(Face::Display, 15);
+            swprintf_s(text, L"%.0f%%", static_cast<double>(scrape) * 100.0);
+            const float numberW = TextWidth(text, number);
+            Text(text, number, Palette::Text, {IX + IW - numberW - 2, ScrapeLabelY - 2, numberW + 2, 20});
+        }
+        const float knobX = IX + SliderKnob / 2 + scrape * (IW - SliderKnob);
+        const bool active = IsHot(Hit::ScrapeSlider) || drag == Hit::ScrapeSlider;
+        if (Sees({IX, ScrapeY - 4, IW, SliderKnob + 8})) {
+            const Color scrapeColor[3] = {Rgb(InspScrapeNew), Rgb(Mix(InspScrapeNew, InspScrapeOld, 0.55f)), Rgb(InspScrapeOld)};
+            const float scrapeAt[3] = {0.0f, 0.5f, 1.0f};
+            InspTrack(ScrapeY, knobX, scrapeColor, scrapeAt, 3, false);
+            // (trilha em gradiente acima)
+            InspNeedle(ScrapeY, knobX, active, Mix(InspScrapeNew, InspScrapeOld, scrape));
+        }
+        Mark({IX, ScrapeY - 4, IW, SliderKnob + 8}, Hit::ScrapeSlider);
     }
     // Chaveiro: chip ao lado de "Remover skin"; clicar abre o seletor na grade do meio.
     void DrawKeychain() {
@@ -1264,7 +1557,7 @@ struct MenuView::Impl {
         using namespace Layout;
         const auto& keychain = model.Draft().keychain;
         if (!keychainPicker || !keychain.id) return;
-        static constexpr const wchar_t* labels[MoveCount] = {L"◀", L"▶", L"▲", L"▼", L"", L"", L"Padrão"};
+        static constexpr const wchar_t* labels[MoveCount] = {L"", L"", L"", L"", L"", L"", L"Padrão"};
         const float centerW = 64, gap = 5;
         const float buttonW = (IW - centerW - 6 * gap - 8) / 6;
         float x = IX;
@@ -1273,7 +1566,8 @@ struct MenuView::Impl {
             const float width = i == MoveReset ? centerW : buttonW;
             const RectF box(x, PlacementY, width, PlacementH);
             if (Sees(box)) {
-                Round(box, 6, IsHot(Hit::KeychainMove, i) ? Palette::Key : Palette::Plate, Palette::BorderStrong);
+                Round(box, 6, IsHot(Hit::KeychainMove, i) ? Palette::Key : Palette::Plate, IsHot(Hit::KeychainMove, i) ? Palette::Faint : Palette::BorderStrong);
+                InspMoveGlyph(box, i, IsHot(Hit::KeychainMove, i));
                 Text(labels[i], GetFont(Face::Sans, i == MoveReset ? 11.5f : 13), Palette::Text, box, StringAlignmentCenter);
             }
             Mark(box, Hit::KeychainMove, i);
@@ -1396,8 +1690,10 @@ struct MenuView::Impl {
                 RectF hit = row;
                 if (hit.Intersect(listPort)) Mark(hit, Hit::PresetSelect, index);
                 const bool selected = index == presetSelected;
-                Round(row, 6, selected ? Palette::Raised : IsHot(Hit::PresetSelect, index) ? Palette::Hover : Palette::Plate,
-                    selected ? Palette::Accent : Palette::Border);
+                const bool hotRow = IsHot(Hit::PresetSelect, index);
+                Round(row, 7, selected ? Palette::Raised : hotRow ? Palette::Hover : Palette::Plate,
+                    selected ? Palette::Accent : hotRow ? Palette::BorderStrong : Palette::Border);
+                if (selected) Fill({row.X + 1, row.Y + 12, 3, row.Height - 24}, Palette::Accent);
                 Text(all[static_cast<std::size_t>(index)].preset.name, GetFont(Face::Display, 14), Palette::Text,
                     {row.X + 14, row.Y + 8, row.Width - 28, 20});
                 const auto counts = MenuModel::PresetCounts(all[static_cast<std::size_t>(index)].preset);
@@ -1413,7 +1709,7 @@ struct MenuView::Impl {
             Round({LeftX + LeftW - 5, y, 4, height}, 2, Palette::Scroll);
         }
         if (visible.empty()) {
-            Text(all.empty() ? L"Nenhum preset ainda. Escolha suas skins e salve aqui." : L"Nenhum preset com skins desta equipe.",
+            Text(all.empty() ? L"Prateleira vazia. Salve seu primeiro preset!" : L"Esta equipe ainda não tem preset.",
                 GetFont(Face::Sans, 13), Palette::Muted, {LeftX, listPort.Y + 18, LeftW - 12, 20}, StringAlignmentCenter);
             return;
         }
@@ -1470,6 +1766,7 @@ struct MenuView::Impl {
             y += EntryStep;
             if (row.GetBottom() < port.Y || row.Y > port.GetBottom()) continue;
             Round(row, 6, Palette::Plate, Palette::Border);
+            Fill({row.X + 1, row.Y + 6, 3, EntryH - 12}, entry.rarity ? entry.rarity : Palette::DotIdle);
             Dot(row.X + 12, row.Y + EntryH / 2 - 4, 8, entry.rarity ? entry.rarity : Palette::DotIdle);
             Text(entry.weapon, GetFont(Face::Display, 13.5f), Palette::Text, {row.X + 30, row.Y, 150, EntryH});
             Text(entry.skin, GetFont(Face::Sans, 13), Palette::Text, {row.X + 188, row.Y, 250, EntryH});
@@ -1572,6 +1869,11 @@ struct MenuView::Impl {
         const float position = std::clamp((x - Layout::IX - Layout::SliderKnob / 2) / (Layout::IW - Layout::SliderKnob), 0.0f, 1.0f);
         const float wear = skin->minWear + position * (skin->maxWear - skin->minWear);
         model.SetWear(std::round(wear * 1000) / 1000);
+    }
+    void DragScrape(float x) {
+        if (stickerSlot < 0) return;
+        const float position = std::clamp((x - Layout::IX - Layout::SliderKnob / 2) / (Layout::IW - Layout::SliderKnob), 0.0f, 1.0f);
+        model.SetStickerWear(static_cast<std::size_t>(stickerSlot), position);
     }
     void SelectEquipment(std::size_t index) {
         model.SelectEquipment(index);
@@ -1725,6 +2027,10 @@ struct MenuView::Impl {
             }
             break;
         case Hit::Slider: drag = Hit::Slider; SetCapture(window); DragSlider(point.X); break; // aplica ao soltar
+        case Hit::ScrapeSlider: drag = Hit::ScrapeSlider; SetCapture(window); DragScrape(point.X); break; // aplica ao soltar
+        case Hit::RefreshMaterial:
+            if (!model.Stopped() && model.RefreshMaterial()) ApplyNow();
+            break;
         case Hit::SeedMinus: model.SetSeed(model.Draft().seed - 1); ApplyNow(); break;
         case Hit::SeedPlus: model.SetSeed(model.Draft().seed + 1); ApplyNow(); break;
         case Hit::SeedRandom: model.SetSeed(static_cast<int>(random() % (MenuModel::MaxSeed + 1))); ApplyNow(); break;
@@ -1863,6 +2169,7 @@ bool MenuView::Handle(HWND window, UINT message, WPARAM wp, LPARAM lp, LRESULT& 
     case WM_MOUSEMOVE: {
         const auto point = view.Logical(lp);
         if (view.drag == Hit::Slider) { view.DragSlider(point.X); view.Invalidate(window, Section::Inspector); return true; }
+        if (view.drag == Hit::ScrapeSlider) { view.DragScrape(point.X); view.Invalidate(window, Section::Inspector); return true; }
         if (view.drag == Hit::ScrollThumb) {
             if (view.thumbTravel > 0)
                 view.scroll = std::clamp((point.Y - view.dragOffset - Layout::GridTop - 2) / view.thumbTravel, 0.0f, 1.0f) * view.scrollMax;
@@ -1901,13 +2208,13 @@ bool MenuView::Handle(HWND window, UINT message, WPARAM wp, LPARAM lp, LRESULT& 
     }
     case WM_LBUTTONUP:
         if (view.drag != Hit::None) {
-            if (view.drag == Hit::Slider) view.ApplyNow();
+            if (view.drag == Hit::Slider || view.drag == Hit::ScrapeSlider) view.ApplyNow();
             view.drag = Hit::None; ReleaseCapture(); view.ResetHover(window); repaint();
         }
         return true;
     case WM_CAPTURECHANGED:
         if (view.drag != Hit::None) {
-            if (view.drag == Hit::Slider) view.ApplyNow();
+            if (view.drag == Hit::Slider || view.drag == Hit::ScrapeSlider) view.ApplyNow();
             view.drag = Hit::None; repaint();
         }
         return true;

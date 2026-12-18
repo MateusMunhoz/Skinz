@@ -90,6 +90,8 @@ bool ItemProfile::Valid() const noexcept {
         if (!std::isfinite(placement.x) || !std::isfinite(placement.y) || !std::isfinite(placement.rotation) ||
             std::fabs(placement.x) > StickerPlacement::MaxOffset || std::fabs(placement.y) > StickerPlacement::MaxOffset ||
             std::fabs(placement.rotation) > 360.0f) return false;
+    for (const float scrape : stickerWear)
+        if (!std::isfinite(scrape) || scrape < 0.0f || scrape > 1.0f) return false;
     const auto offsetValid = [](float value) {
         return std::isfinite(value) && std::fabs(value) <= KeychainSettings::MaxOffset;
     };
@@ -233,7 +235,7 @@ ScanReport ItemPropertyManager::Update() {
     }
 
     // Limite validado por ItemLayout::Valid. Sem alocacoes durante a varredura.
-    std::array<WeaponHandle, 4096> snapshot{};
+    std::array<WeaponHandle, 4096> snapshot; // sem zerar: Read preenche so `length` entradas
     if (!memory_.Read(handles, snapshot.data(), length * sizeof(WeaponHandle))) {
         report.status = ScanStatus::InvalidMemory;
         return report;

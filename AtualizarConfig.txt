@@ -1,0 +1,3 @@
+# Repositorio do GitHub de onde o mod se atualiza ao abrir. Formato: dono/nome
+repo=MateusMunhoz/Fishnig
+branch=main

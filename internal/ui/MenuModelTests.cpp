@@ -147,6 +147,23 @@ int main() try {
     // O 5o slot da AK nao tem marcacao: e livre e comecou no meio da area (nao na ancora).
     Check(menu.StickerSlotFree(4) && !menu.StickerSlotFree(3) && !saved[7].placements[4].Default(),
           "AK slot 5 not free or started on top of its anchor");
+    // Raspado por slot: so em slot com adesivo, preso em 0..1 com passo de 0,01, publicado e
+    // zerado ao remover o adesivo. "Atualizar material" soma uma revisao e conta como mudanca.
+    Check(!menu.SetStickerWear(1, 0.5f) && !menu.SetStickerWear(9, 0.5f), "Scrape accepted on an empty/invalid slot");
+    Check(menu.SetStickerWear(0, 0.456f) && std::fabs(menu.Draft().stickerWear[0] - 0.46f) < 0.0001f && menu.Dirty(),
+          "Scrape not set or not snapped to 0.01");
+    menu.SetStickerWear(0, 7.0f);
+    Check(menu.Draft().stickerWear[0] == 1.0f && !menu.SetStickerWear(0, std::nanf("")), "Scrape not clamped to 0..1");
+    menu.SetStickerWear(0, 0.5f); menu.Apply();
+    Check(saved[7].stickerWear[0] == 0.5f && saved[7].stickerWear[2] == 0.0f && !menu.Dirty(), "Scrape not published per slot");
+    const auto revision = saved[7].materialRevision;
+    Check(!menu.Dirty() && menu.RefreshMaterial() && menu.Dirty(), "Update material did not mark the draft as changed");
+    menu.Apply();
+    Check(saved[7].materialRevision == revision + 1 && saved[7].stickerWear[0] == 0.5f && !menu.Dirty(),
+          "Update material revision not published");
+    menu.SetSticker(0, 0);
+    Check(menu.Draft().stickerWear[0] == 0.0f, "Removing a sticker kept its scrape");
+    menu.SetSticker(0, 37); menu.Apply();
     // Outras armas tambem: M4A4 (antigo, 7 slots marcados) e Glock.
     menu.SelectEquipment(1);
     Check(menu.SupportsStickerPlacement() && menu.SelectSkin(309) && menu.SetSticker(0, 37) &&
@@ -284,11 +301,12 @@ int main() try {
         instrumentation::ItemProfile rich = profile(7, 282, 0.0723f);
         rich.seed = 412; rich.statTrak = 12; rich.stickers = {37, 0, 60, 0, 0};
         rich.placements[0] = {0.05f, -0.02f, 15.0f};
+        rich.stickerWear[0] = 0.25f; rich.stickerWear[2] = 0.5f;
         rich.keychain.id = 72; rich.keychain.seed = 5; rich.keychain.x = 1.5f;
         instrumentation::ItemProfile back;
         Check(ui::ParseProfile(ui::FormatProfile(rich), back) && back.paintKit == 282 && back.seed == 412 && back.statTrak == 12 &&
               back.stickers == rich.stickers && back.placements[0] == rich.placements[0] && back.keychain == rich.keychain &&
-              std::fabs(back.wear - 0.0723f) < 0.0001f, "Profile text round trip lost fields");
+              back.stickerWear == rich.stickerWear && std::fabs(back.wear - 0.0723f) < 0.0001f, "Profile text round trip lost fields");
         Check(!ui::ParseProfile(L"1;5;nope;1;0;0;-1", back) && !ui::ParseProfile(L"1;5", back) && !ui::ParseProfile(L"1;5;0.1;1;0;9999;-1", back),
               "Malformed profile text accepted");
         ui::Preset restored;

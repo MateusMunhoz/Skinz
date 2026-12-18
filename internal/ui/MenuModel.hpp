@@ -218,7 +218,21 @@ public:
         if (id && !draft_.stickers[slot] && SupportsStickerPlacement())
             draft_.placements[slot] = cs2::StickerStartPlacement(Markup(), slot);
         draft_.stickers[slot] = id;
-        if (!id) draft_.placements[slot] = {}; // slot vazio volta para a posicao padrao
+        if (!id) { draft_.placements[slot] = {}; draft_.stickerWear[slot] = 0.0f; } // slot vazio volta ao padrao
+        return true;
+    }
+    // Desgaste (arranhao) do adesivo do slot: 0 = novo, 1 = todo raspado. Passo de 0,01.
+    bool SetStickerWear(std::size_t slot, float wear) noexcept {
+        if (!SupportsStickers() || slot >= draft_.stickers.size() || !draft_.stickers[slot] || !std::isfinite(wear)) return false;
+        wear = std::round(std::clamp(wear, 0.0f, 1.0f) * 100.0f) / 100.0f;
+        draft_.stickerWear[slot] = wear;
+        return true;
+    }
+    // "Atualizar material": pede ao jogo um material de arma novo (o guardado em cache pode
+    // ter ficado com adesivos/desgaste antigos). Conta como mudanca ate ser aplicado.
+    bool RefreshMaterial() noexcept {
+        if (!SupportsStickers() || !draft_.enabled) return false;
+        ++draft_.materialRevision;
         return true;
     }
     // Marcacao do modelo atual (novo ou antigo, conforme a skin); nullptr = sem dados.
@@ -285,28 +299,43 @@ public:
     }
     // Chaveiros cujo nome contem a busca, em ordem alfabetica.
     static std::vector<const cs2::KeychainKit*> Keychains(const std::wstring& query) {
-        std::vector<const cs2::KeychainKit*> result;
+        // A lista completa ordenada e montada uma vez; filtrar preserva a ordem, entao nenhuma
+        // busca reordena (antes: ~160 mil comparacoes por tecla digitada).
+        static const std::vector<const cs2::KeychainKit*> sorted = [] {
+            std::vector<const cs2::KeychainKit*> all;
+            for (const auto& keychain : cs2::KeychainCatalog) all.push_back(&keychain);
+            std::sort(all.begin(), all.end(), [](const cs2::KeychainKit* a, const cs2::KeychainKit* b) {
+                const int order = _wcsicmp(a->name, b->name);
+                return order != 0 ? order < 0 : a->id < b->id;
+            });
+            return all;
+        }();
         const auto needle = Lower(query);
-        for (const auto& keychain : cs2::KeychainCatalog)
-            if (needle.empty() || Lower(keychain.name).find(needle) != std::wstring::npos ||
-                std::to_wstring(keychain.id) == needle) result.push_back(&keychain);
-        std::sort(result.begin(), result.end(), [](const cs2::KeychainKit* a, const cs2::KeychainKit* b) {
-            const int order = _wcsicmp(a->name, b->name);
-            return order != 0 ? order < 0 : a->id < b->id;
-        });
+        if (needle.empty()) return sorted;
+        const bool numeric = IsDigits(needle);
+        std::vector<const cs2::KeychainKit*> result;
+        for (const auto* keychain : sorted)
+            if (ContainsNoCase(keychain->name, needle) || (numeric && IdEquals(keychain->id, needle))) result.push_back(keychain);
         return result;
     }
     // Adesivos cujo nome contem a busca (sem diferenciar maiusculas), em ordem alfabetica.
     static std::vector<const cs2::StickerKit*> Stickers(const std::wstring& query) {
-        std::vector<const cs2::StickerKit*> result;
+        static const std::vector<const cs2::StickerKit*> sorted = [] {
+            std::vector<const cs2::StickerKit*> all;
+            all.reserve(std::size(cs2::StickerCatalog));
+            for (const auto& sticker : cs2::StickerCatalog) all.push_back(&sticker);
+            std::sort(all.begin(), all.end(), [](const cs2::StickerKit* a, const cs2::StickerKit* b) {
+                const int order = _wcsicmp(a->name, b->name);
+                return order != 0 ? order < 0 : a->id < b->id;
+            });
+            return all;
+        }();
         const auto needle = Lower(query);
-        for (const auto& sticker : cs2::StickerCatalog)
-            if (needle.empty() || Lower(sticker.name).find(needle) != std::wstring::npos ||
-                std::to_wstring(sticker.id) == needle) result.push_back(&sticker);
-        std::sort(result.begin(), result.end(), [](const cs2::StickerKit* a, const cs2::StickerKit* b) {
-            const int order = _wcsicmp(a->name, b->name);
-            return order != 0 ? order < 0 : a->id < b->id;
-        });
+        if (needle.empty()) return sorted;
+        const bool numeric = IsDigits(needle);
+        std::vector<const cs2::StickerKit*> result;
+        for (const auto* sticker : sorted)
+            if (ContainsNoCase(sticker->name, needle) || (numeric && IdEquals(sticker->id, needle))) result.push_back(sticker);
         return result;
     }
     void SetEnabled(bool enabled) noexcept { draft_.enabled = enabled; }
@@ -317,6 +346,7 @@ public:
         return saved.enabled != draft_.enabled || saved.paintKit != draft_.paintKit ||
             saved.knifeDefinition != draft_.knifeDefinition || saved.seed != draft_.seed ||
             saved.statTrak != draft_.statTrak || saved.stickers != draft_.stickers || saved.placements != draft_.placements ||
+            saved.stickerWear != draft_.stickerWear || saved.materialRevision != draft_.materialRevision ||
             saved.keychain != draft_.keychain ||
             std::fabs(saved.wear - draft_.wear) > 0.0005f;
     }
@@ -348,17 +378,23 @@ public:
         std::vector<const cs2::CatalogSkin*> result;
         const auto definition = CatalogDefinition();
         const auto needle = Lower(query_);
+        // Chave de ordenacao (raridade, nome minusculo) calculada uma vez por skin: o
+        // comparador antes recalculava a raridade e alocava dois nomes a cada comparacao.
+        struct Keyed { int rank; std::wstring name; const cs2::CatalogSkin* skin; };
+        std::vector<Keyed> keyed;
         ForEachEquipmentSkin([&](const cs2::CatalogSkin& skin) {
             if (skin.weapon != definition) return;
-            if (!needle.empty() && Lower(ShortName(skin)).find(needle) == std::wstring::npos &&
+            auto name = Lower(ShortName(skin));
+            if (!needle.empty() && name.find(needle) == std::wstring::npos &&
                 std::to_wstring(skin.paint).find(needle) == std::wstring::npos) return;
-            result.push_back(&skin);
+            keyed.push_back({RarityRank(skin), std::move(name), &skin});
         });
-        std::sort(result.begin(), result.end(), [](const cs2::CatalogSkin* left, const cs2::CatalogSkin* right) {
-            const int a = RarityRank(*left), b = RarityRank(*right);
-            if (a != b) return a > b;
-            return Lower(ShortName(*left)) < Lower(ShortName(*right));
+        std::sort(keyed.begin(), keyed.end(), [](const Keyed& left, const Keyed& right) {
+            if (left.rank != right.rank) return left.rank > right.rank;
+            return left.name < right.name;
         });
+        result.reserve(keyed.size());
+        for (const auto& entry : keyed) result.push_back(entry.skin);
         return result;
     }
     std::size_t CatalogCount() const noexcept {
@@ -513,7 +549,7 @@ private:
         if (!a.enabled && !b.enabled) return true;
         return a.enabled == b.enabled && a.paintKit == b.paintKit && a.knifeDefinition == b.knifeDefinition &&
             a.seed == b.seed && a.statTrak == b.statTrak && a.stickers == b.stickers && a.placements == b.placements &&
-            a.keychain == b.keychain && std::fabs(a.wear - b.wear) <= 0.0005f;
+            a.stickerWear == b.stickerWear && a.keychain == b.keychain && std::fabs(a.wear - b.wear) <= 0.0005f;
     }
     // Skins ativas das duas equipes, como estao publicadas agora.
     Preset Snapshot(const std::wstring& name) const {
@@ -561,6 +597,27 @@ private:
     static std::wstring Lower(std::wstring text) {
         for (auto& character : text) character = static_cast<wchar_t>(std::towlower(character));
         return text;
+    }
+    // `needle` ja em minusculas; equivale a Lower(haystack).find(needle) sem alocar.
+    static bool ContainsNoCase(const wchar_t* haystack, const std::wstring& needle) noexcept {
+        const std::size_t length = needle.size();
+        for (; *haystack; ++haystack) {
+            std::size_t i = 0;
+            while (i < length && haystack[i] && static_cast<wchar_t>(std::towlower(haystack[i])) == needle[i]) ++i;
+            if (i == length) return true;
+            if (!haystack[i]) return false; // resto menor que a busca
+        }
+        return length == 0;
+    }
+    static bool IsDigits(const std::wstring& text) noexcept {
+        for (const auto character : text) if (character < L'0' || character > L'9') return false;
+        return !text.empty();
+    }
+    // Equivale a std::to_wstring(id) == needle sem alocar.
+    static bool IdEquals(std::uint32_t id, const std::wstring& needle) noexcept {
+        wchar_t digits[16]{};
+        std::swprintf(digits, std::size(digits), L"%u", id);
+        return needle == digits;
     }
 
     const instrumentation::ProfileTable* ct_;

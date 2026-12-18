@@ -39,7 +39,7 @@ inline bool SamePresetName(const std::wstring& a, const std::wstring& b) {
     return true;
 }
 
-// "enabled;paint;wear;legacy;knife;seed;statTrak;s1,s2,s3,s4,s5;x:y:r,...;keychain"
+// "enabled;paint;wear;legacy;knife;seed;statTrak;s1,s2,s3,s4,s5;x:y:r,...;keychain;w1,w2,w3,w4,w5"
 inline std::wstring FormatProfile(const instrumentation::ItemProfile& profile) {
     std::wstring text = std::to_wstring(profile.enabled ? 1 : 0) + L";" + std::to_wstring(profile.paintKit) + L";";
     wchar_t number[64]{};
@@ -56,7 +56,12 @@ inline std::wstring FormatProfile(const instrumentation::ItemProfile& profile) {
             static_cast<double>(profile.placements[slot].rotation));
         text += number;
     }
-    return text + L";" + cs2::FormatKeychain(profile.keychain);
+    text += L";" + cs2::FormatKeychain(profile.keychain) + L";";
+    for (std::size_t slot = 0; slot < profile.stickerWear.size(); ++slot) {
+        swprintf(number, std::size(number), L"%s%.3f", slot ? L"," : L"", static_cast<double>(profile.stickerWear[slot]));
+        text += number;
+    }
+    return text;
 }
 
 inline bool ParseProfile(const std::wstring& text, instrumentation::ItemProfile& profile) {
@@ -111,6 +116,16 @@ inline bool ParseProfile(const std::wstring& text, instrumentation::ItemProfile&
         }
     }
     if (parts.size() > 9) next.keychain = cs2::ParseKeychain(parts[9].c_str());
+    if (parts.size() > 10) { // desgaste dos adesivos; presets antigos nao tem este campo
+        std::size_t slot = 0;
+        for (const wchar_t* cursor = parts[10].c_str(); *cursor && slot < next.stickerWear.size(); ++slot) {
+            wchar_t* stop = nullptr;
+            const float scrape = std::wcstof(cursor, &stop);
+            if (stop == cursor) break;
+            next.stickerWear[slot] = std::isfinite(scrape) ? std::clamp(scrape, 0.0f, 1.0f) : 0.0f;
+            cursor = *stop == L',' ? stop + 1 : stop;
+        }
+    }
     profile = next;
     return true;
 }

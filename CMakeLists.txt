@@ -8,6 +8,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 # Fontes em UTF-8 (sem BOM): textos com acento na interface nao viram mojibake.
 add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+# Release: otimizacao entre unidades (/GL + /LTCG) e funcoes/dados em secoes proprias para o
+# linker descartar/unir o que sobra (/Gy /Gw /Zc:inline + /OPT:REF,ICF). As tabelas de
+# catalogo sao incluidas em varias unidades; sem isso cada lib/objeto carrega sua copia.
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/Gy> $<$<CXX_COMPILER_ID:MSVC>:/Gw> $<$<CXX_COMPILER_ID:MSVC>:/Zc:inline>)
+add_link_options($<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:MSVC>>:/OPT:REF> $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:MSVC>>:/OPT:ICF>)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 include(CTest)
 option(CS2_ALLOW_REMOTE_COSMETICS "Allow cosmetic updates in verified remote sessions" OFF)

@@ -86,6 +86,11 @@ struct ItemProfile {
     static constexpr std::size_t StickerSlots = 5;
     std::array<std::uint32_t, StickerSlots> stickers{}; // sticker kit por slot; 0 = vazio
     std::array<StickerPlacement, StickerSlots> placements{}; // posicao personalizada por slot
+    // Desgaste (arranhao) de cada adesivo: "sticker slot N wear", 0 = novo, 1 = todo raspado.
+    std::array<float, StickerSlots> stickerWear{};
+    // So em memoria (nunca salvo): cada "Atualizar material" soma 1 e o jogo monta um
+    // material de arma novo, sem reaproveitar o guardado em cache.
+    std::uint32_t materialRevision = 0;
     KeychainSettings keychain{};
     bool CustomPlacement() const noexcept {
         for (std::size_t slot = 0; slot < StickerSlots; ++slot)

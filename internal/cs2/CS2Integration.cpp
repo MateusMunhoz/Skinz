@@ -595,7 +595,7 @@ bool InvokeAppearanceFunctions(instrumentation::Address client, instrumentation:
             for (std::size_t slot = 0; slot < profile.stickers.size(); ++slot) {
                 setAttribute(item, ids[slot], bits(profile.stickers[slot])); // 0 remove o adesivo do slot
                 if (!profile.stickers[slot]) continue;
-                setAttribute(item, wears[slot], 0.0f);
+                setAttribute(item, wears[slot], profile.stickerWear[slot]); // 0 = novo, 1 = raspado
                 // Index de StickerMarkup que da a posicao padrao do slot (o proprio, ou o de
                 // outro slot quando o modelo nao marca este; ver WeaponPlacement.hpp).
                 setAttribute(item, schemas[slot], bits(static_cast<std::uint32_t>(anchors[slot])));
@@ -812,6 +812,8 @@ bool ApplyAppearance(instrumentation::Address weapon, bool changed, const instru
     current.values[6] = profile.knifeDefinition;
     current.stickers = profile.stickers;
     current.placements = profile.placements;
+    current.stickerWear = profile.stickerWear;
+    current.materialRevision = profile.materialRevision;
     current.keychain = profile.keychain;
     std::uint16_t definition = 0;
     if (!memory.Read(item + 0x1BA, &definition, sizeof(definition))) return false;
@@ -880,11 +882,13 @@ bool ApplyAppearance(instrumentation::Address weapon, bool changed, const instru
         if (!model || !ApplyKnifeModel(client, weapon, nodes.data(), count, *model)) {
             appearanceBudget.Complete(current, false); refreshFailures.fetch_add(1); return false;
         }
+        binding->InvalidateNodeCache(); // o modelo da faca mudou: refaz a busca dos esqueletos HUD
         count = binding->AppearanceNodes(weapon, nodes);
         if (!count) { appearanceBudget.Complete(current, false); refreshFailures.fetch_add(1); return false; }
     }
     const bool success = InvokeAppearanceFunctions(client, weapon, nodes.data(), count, mask, applied, anchors) &&
         meshesMatch() && cs2::CosmeticAttributesMatch(memory, item, applied);
+    if (binding) binding->InvalidateNodeCache(); // a recarga pode recriar modelos HUD
     const auto elapsed = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - refreshStart).count());
     lastRefreshUs.store(elapsed);
@@ -948,6 +952,9 @@ bool RestoreWeapon(instrumentation::Address client, instrumentation::Address wea
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 void ReleaseLostWeapons() noexcept {
+    bool anyTracked = false;
+    for (const auto tracked : trackedWeapons) if (tracked) { anyTracked = true; break; }
+    if (!anyTracked) return; // nada a restaurar: evita validar a sessao a cada varredura
     auto* current = activeBinding.load(std::memory_order_acquire);
     if (!current || !current->IsSessionAllowed()) return;
     const auto client = reinterpret_cast<instrumentation::Address>(GetModuleHandleW(L"client.dll"));
@@ -991,6 +998,16 @@ bool ModelIs(instrumentation::Address entity, const char* path) noexcept {
     instrumentation::Address node = 0, name = 0;
     if (!memory.Read(entity + 0x330, &node, sizeof(node)) || !node ||
         !memory.Read(node + 0x140 + 0xA8, &name, sizeof(name)) || !name) return false;
+    // Um unico Read do caminho inteiro (antes: ate 192 leituras de 1 byte); se o trecho
+    // cruza uma pagina invalida, cai para a leitura byte a byte.
+    char text[192]{};
+    if (memory.Read(name, text, sizeof(text))) {
+        for (std::size_t i = 0; i < sizeof(text); ++i) {
+            if (text[i] != path[i]) return false;
+            if (!text[i]) return true;
+        }
+        return false;
+    }
     for (std::size_t i = 0; i < 192; ++i) {
         char c = 0;
         if (!memory.Read(name + i, &c, 1) || c != path[i]) return false;
