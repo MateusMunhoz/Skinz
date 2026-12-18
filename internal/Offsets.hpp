@@ -4,7 +4,7 @@
 #include <cstdint>
 
 // C++17 | CS2 / Source 2 | client.dll
-// Fonte: offsets.hpp e schemas.hpp em C:/Users/mateu/Downloads/offsets/cpp.
+// Fonte: offsets.hpp e schemas.hpp no dump de offsets usado como base (pasta local, nao publicada).
 // Campos do dump 14197 reconferidos nos metadados de schema das builds 14198 e 14199.
 // Globais reconferidas estaticamente em client.dll em 2026-11-18; em 14199 (2026-11-19)
 // a secao .data nao mudou (dwEntityList com 475 referencias no mesmo RVA).
